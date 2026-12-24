@@ -1,4 +1,7 @@
 # RadiusServerKit — Windows → Ubuntu RADIUS / IEEE 802.1X 自動部署架構
+
+> 2026-12-25 註：目前僅支援 Ubuntu 24.04 x86_64 編譯與部署，22.04 暫緩；本文件中的 22.04 內容為歷史紀錄。現況見 VALIDATION.md。
+
 日期：2026-12-24  
 狀態：設計提案（未實作、未連線實機、未驗收）
 

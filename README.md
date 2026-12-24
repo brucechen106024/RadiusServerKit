@@ -1,18 +1,20 @@
 # RadiusServerKit v0.2.0-alpha.1 Rust Edition
 
-**Uncompiled source alpha, not production-ready.** This release migrates self-owned controller/service/test code to Rust and includes a native Slint desktop UI plus Axum local/Ubuntu WebUI. It uses OS OpenSSH, OpenSSL, FreeRADIUS, Nginx, MariaDB, hostapd, wpa_supplicant, nftables and Linux networking tools. No Python/Node.js application runtime. The Rust compiler and Cargo are unavailable in the source preparation environment; Cargo registry/network/toolchain unavailable. No executable, Cargo.lock or Rust test PASS is claimed. Follow VALIDATION.md.
+**Source alpha, not production-ready.** This release migrates self-owned controller/service/test code to Rust and includes a native Slint desktop UI plus Axum local/Ubuntu WebUI. It uses OS OpenSSH, OpenSSL, FreeRADIUS, Nginx, MariaDB, hostapd, wpa_supplicant, nftables and Linux networking tools. No Python/Node.js application runtime. It builds and deploys on Windows and Ubuntu 24.04 x86_64; see VALIDATION.md for what has and has not been verified.
+
+**Supported platform (decided 2026-12-25): Ubuntu 24.04 x86_64 only, for both build and deployment.** Ubuntu 22.04 is deferred. 22.04 and ARM64 are not tested.
 
 ## Differences from original plan
 - Last UI selection inferred from the explicit start authorization: Slint + local HTML WebUI + CLI on Windows, HTML WebUI on Ubuntu.
 - OpenSSH / SFTP command adapter replaces planned russh in this source alpha, so first password entry happens in the terminal. No password argument, no plaintext storage. Native Rust SSH library may be added after real validation.
-- Windows and a separate Ubuntu 22.04 build host have individual saved profiles. Linux builds on the remote host, downloads binaries, verifies SHA-256.
+- Build and deployment hosts have individual saved profiles; one Ubuntu 24.04 machine may serve both. Linux builds on the remote host, downloads binaries, verifies SHA-256.
 - Slint uses official standard widget library. Check Slint license obligations for distribution, and provide required attribution.
 - Existing Python alpha is preserved separately, not shipped as a runtime dependency. Do not update Python alpha in place with this release.
 
 ## Prerequisites
 Windows 10/11 x64: Rust stable x86_64-pc-windows-msvc, Visual Studio Build Tools C++ workload / Windows SDK, OpenSSH Client (ssh, ssh-keygen, ssh-keyscan, sftp), and tar.
-Ubuntu 22.04 dedicated build host: Rust stable/Cargo, C linker and compiler (build-essential), OpenSSH and tar, network to Cargo crates registry; can be separate from the deployment host. Use a verified and licensed Slint version compatible with chosen Rust toolchain. First cargo build generates Cargo.lock; commit and use it for reproducibility.
-Ubuntu 22.04 or 24.04 dedicated disposable target: OpenSSH, sudo, apt repository connectivity, systemd, kernel networking namespace capabilities. No Rust/Cargo on the deployment target.
+Ubuntu 24.04 build host: Rust stable/Cargo, C linker and compiler (build-essential), OpenSSH and tar, network to the Cargo registry. Cargo.lock is committed and used with `--locked`.
+Ubuntu 24.04 dedicated disposable target: OpenSSH, sudo, apt repository connectivity, systemd, kernel networking namespace capabilities. The target needs no Rust/Cargo unless it is also the build host.
 
 ## Windows build and deployment
 From Windows CMD, extract source and enter directory.
@@ -26,7 +28,11 @@ Get each SSH host SHA256 fingerprint independently at its physical or VM console
     sudo ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub
 
 If negotiation uses a different host key, verify that actual key out-of-band; never accept an unverified mismatch.
-Enroll build host separately (example placeholders; use real IP and verified fingerprint):
+Enrolled profiles are stored in `%LOCALAPPDATA%\RadiusServerKit\`. `config/targets.example.json` is an illustration only; the controller does not read it or `config/targets.json`.
+
+On Windows the OpenSSH client in `System32\OpenSSH` is used. If its `ssh-keyscan` returns no key, the host key is read with `ssh` with authentication disabled; either way only a key matching your fingerprint is saved.
+
+Enroll the build profile (example placeholders; use real IP and verified fingerprint):
 
     radius.bat connect --build-host --host BUILD_HOST_IP --username ubuntu --fingerprint SHA256:VERIFIED_BUILD_FINGERPRINT
     radius.bat build-linux --confirm
@@ -44,7 +50,7 @@ To rebuild both Windows and Linux after enrollment:
 
     build_release.bat --all
 
-Linux output: bin/linux/x86_64 or bin/linux/aarch64, rsk-server and rsk-helper plus Cargo.lock and manifest.json. Ubuntu 22.04 build baseline required; Ubuntu 24.04 deployment compatibility must be verified. ARM64 builds require an ARM64 build host; no automatic cross-compilation claim.
+Linux output: bin/linux/x86_64, rsk-server and rsk-helper plus Cargo.lock and manifest.json.
 
 ## UI
 - open_studio.bat: native Slint desktop GUI using same Rust action core.
@@ -70,6 +76,7 @@ On Linux, after compiling rsk-helper:
 Helper subcommands: pki-init-ca, pki-csr, pki-sign, pki-crl, pki-revoke, pki-verify. CA workspace separate from active RADIUS. External CSR supported after operator approves exact CN and DNS, no implicit copying of requested extensions. CA private key access must be protected; generated lab keys are not encrypted. Independent CA / CRL operations do not automatically apply to live RADIUS. Full PKI UI, external CA installation, EAP revocation policy and production CA hardening are pending.
 
 ## Lifecycle limitations
+An existing `raddb` is preserved on update. Installs made before 2026-12-25 may listen on `[::]:1812`; the installer now fails on this, and the `ipv6addr` line in `raddb/sites-available/default` must be set to `::1`.
 Install/update versioned releases, preserve configuration. Nginx and RADIUS bind loopback; managed application should not be exposed directly. MariaDB installed but not yet used for RADIUS SQL auth. Update uploads whole release, not binary delta. Rollback app pointer only; not a transactional package/schema rollback. Uninstall removes owned service units but preserves application/data/packages. Reset and orphan cleanup intentionally blocked. Production physical NAS enrollment and full management unavailable.
  
 ## Packaging

@@ -1,4 +1,7 @@
 # Local engineering handoff — RadiusServerKit Rust alpha.1
+
+> 2026-12-25 註：目前僅支援 Ubuntu 24.04 x86_64 編譯與部署，22.04 暫緩；本文件中的 22.04 內容為歷史紀錄。現況見 VALIDATION.md。
+
 Read README.md and VALIDATION.md. This artifact was prepared without Rust or Cargo, so first run verify.bat and fix actual compiler errors rather than assume compile success. Do not silently rewrite decisions or disable security.
 
 1. Install stable Rust/MSVC on Windows, resolve and lock dependencies, run cargo test and cargo check -p radiusstudio, build native exe. Make a screenshot/GUI interaction check.
