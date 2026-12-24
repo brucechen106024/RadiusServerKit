@@ -111,6 +111,12 @@ impl Lab {
         Ok(())
     }
     fn start(&mut self, wired: bool) -> Result<()> {
+        // manage.sh runs with umask 077, so the shared parent would block the freerad user.
+        let labs = Path::new(DATA).join("labs");
+        capture(Command::new("chown").args(["root:freerad", strp(&labs)?]))?
+            .ensure("lab parent ownership")?;
+        capture(Command::new("chmod").args(["750", strp(&labs)?]))?
+            .ensure("lab parent permissions")?;
         capture(Command::new("chown").args(["root:freerad", strp(&self.dir)?]))?
             .ensure("lab directory ownership")?;
         for n in [self.auth.clone(), self.client.clone()]
@@ -279,7 +285,17 @@ impl Lab {
         self.spawn(
             &a,
             "capture",
-            &["tcpdump", "-i", "any", "-Z", "root", "-w", strp(&pcap)?],
+            &[
+                "tcpdump",
+                "-U",
+                "--immediate-mode",
+                "-i",
+                "any",
+                "-Z",
+                "root",
+                "-w",
+                strp(&pcap)?,
+            ],
         )?;
         let hdir = self.dir.join("hostap");
         let wdir = self.dir.join("wpa");
@@ -350,7 +366,110 @@ impl Lab {
             self.case("failed_auth_fail_closed", !ping(), "Private ICMP blocked");
         }
         gate(false)?;
+        // Negative cases. Each needs proof that an attempt really happened, so that a supplicant
+        // which never started cannot pass.
+        self.stop_last_child();
+        let rogue_key = self.dir.join("rogue.key");
+        let rogue_pem = self.dir.join("rogue.pem");
+        capture(Command::new("openssl").args([
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=lab-client",
+            "-addext",
+            "extendedKeyUsage=clientAuth",
+            "-keyout",
+            strp(&rogue_key)?,
+            "-out",
+            strp(&rogue_pem)?,
+        ]))?
+        .ensure("untrusted client certificate")?;
+        let rogue = self.dir.join("rogue.conf");
+        let text = format!(
+            "ctrl_interface={}\n{}",
+            wdir.display(),
+            self.supplicant_config()
+        )
+        .replace("/pki/client.pem", "/rogue.pem")
+        .replace("/pki/client.key", "/rogue.key");
+        fs::write(&rogue, text)?;
+        self.restart_authenticator(&a, "hostapd-rogue", &h, &hdir)?;
+        let rejected = self.attempt(&c, "rogue", &rogue, "CTRL-EVENT-EAP-FAILURE")?;
+        self.case(
+            "untrusted_client_rejected",
+            rejected && !authorized(),
+            "EAP failure and no authorization",
+        );
+        self.case(
+            "untrusted_client_data_plane",
+            !ping(),
+            "Private ICMP blocked",
+        );
+        self.stop_last_child();
+        // The RADIUS server is the first child; stop it and retry with the valid identity.
+        if let Some(radius) = self.children.first_mut() {
+            radius.kill()?;
+            radius.wait()?;
+        }
+        self.restart_authenticator(&a, "hostapd-down", &h, &hdir)?;
+        let tried = self.attempt(&c, "radius-down", &w, "CTRL-EVENT-EAP-STARTED")?;
+        thread::sleep(Duration::from_secs(15));
+        self.case(
+            "radius_down_not_authorized",
+            tried && !authorized(),
+            "Attempt started but never authorized",
+        );
+        self.case("radius_down_data_plane", !ping(), "Private ICMP blocked");
         Ok(())
+    }
+    /// Replace hostapd (the newest child) so that no earlier session state is reused.
+    fn restart_authenticator(
+        &mut self,
+        net: &str,
+        name: &str,
+        config: &Path,
+        control: &Path,
+    ) -> Result<()> {
+        self.stop_last_child();
+        fs::remove_dir_all(control)?;
+        fs::create_dir(control)?;
+        self.spawn(net, name, &["hostapd", strp(config)?])?;
+        if !wait(|| control.join("rska0").exists(), 10) {
+            bail!("hostapd control socket unavailable");
+        }
+        Ok(())
+    }
+    fn stop_last_child(&mut self) {
+        if let Some(mut child) = self.children.pop() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    /// Start a supplicant and report whether its log shows `event`.
+    fn attempt(&mut self, net: &str, name: &str, config: &Path, event: &str) -> Result<bool> {
+        self.spawn(
+            net,
+            name,
+            &[
+                "wpa_supplicant",
+                "-D",
+                "wired",
+                "-i",
+                "rskc0",
+                "-c",
+                strp(config)?,
+            ],
+        )?;
+        let log = self.dir.join(format!("{name}.log"));
+        Ok(wait(
+            || fs::read_to_string(&log).is_ok_and(|t| t.contains(event)),
+            30,
+        ))
     }
     fn cleanup(&mut self) {
         for child in self.children.iter_mut().rev() {
