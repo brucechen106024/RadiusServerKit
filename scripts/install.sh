@@ -13,6 +13,7 @@ chmod 755 "$BASE" "$BASE/releases" "$CONF" "$DATA"
 exec 9>/run/lock/radiusserverkit-deploy.lock
 flock -n 9 || { echo "Deployment in progress"; exit 2; }
 first=0
+if [[ -f "$CONF/managed" && ! -f "$CONF/rust-managed" ]]; then echo "BLOCKED: Python alpha migration not automatic; use a fresh Ubuntu VM"; exit 2; fi
 if [[ ! -f "$CONF/managed" ]]; then
     first=1
     # Dedicated machine only: refuse an existing service/config, rather than overwrite it.
@@ -28,7 +29,7 @@ trap cleanup EXIT
 if [[ $first == 1 ]]; then printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d;chmod 755 /usr/sbin/policy-rc.d;policy_owned=1;fi
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y freeradius freeradius-utils freeradius-mysql mariadb-server nginx apache2-utils python3 openssl iproute2 nftables hostapd wpasupplicant tcpdump tshark iputils-ping
+apt-get install -y freeradius freeradius-utils freeradius-mysql mariadb-server nginx apache2-utils openssl iproute2 nftables hostapd wpasupplicant tcpdump tshark iputils-ping
 cleanup;policy_owned=0
 # No activation of package-provided RADIUS, hostapd or default Nginx site.
 systemctl disable --now freeradius.service hostapd.service 2>/dev/null || true
@@ -40,14 +41,15 @@ chown freerad:freerad /run/freeradius
 # Install immutable release under version plus timestamp; preserve prior release.
 release="$BASE/releases/$VER-$(date +%Y%m%d%H%M%S)-$$"
 mkdir -p "$release"
-cp -a "$SRC/VERSION" "$SRC/server" "$SRC/scripts" "$release/"
+cp -a "$SRC/VERSION" "$SRC/bin" "$SRC/scripts" "$release/"
+chmod 755 "$release/bin/rsk-server" "$release/bin/rsk-helper"
 chown -R root:root "$release"
 chmod -R go-w "$release"
 find "$release" -type d -exec chmod 755 {} +; find "$release" -type f -exec chmod a+r {} +
 # Initialize config once; updates preserve configuration, identities and certificates.
 if [[ ! -f "$CONF/managed" ]]; then
     if [[ ! -d "$CONF/raddb" ]]; then
-        PYTHONPATH="$release/server" python3 -m rsk_server.configure "$CONF/raddb" "$CONF/pki"
+        "$release/bin/rsk-helper" init
     fi
     freeradius -XC -d "$CONF/raddb" >/dev/null
     if [[ ! -f "$CONF/web.pem" ]]; then openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj /CN=radiusserverkit -addext 'subjectAltName=DNS:radiusserverkit,DNS:localhost,IP:127.0.0.1' -keyout "$CONF/web.key" -out "$CONF/web.pem" >/dev/null 2>&1; fi
@@ -59,7 +61,7 @@ if [[ ! -f "$CONF/managed" ]]; then
     printf '%s\n' "$password" > "$CONF/admin-initial-password";chmod 600 "$CONF/admin-initial-password"
     unset password
     fi
-    touch "$CONF/managed"; rm -f "$CONF/provisioning"
+    touch "$CONF/managed" "$CONF/rust-managed"; rm -f "$CONF/provisioning"
 fi
 # MariaDB installed but production SQL authorization not enabled in alpha. Bind default loopback.
 systemctl enable --now mariadb.service
@@ -72,6 +74,8 @@ Type=simple
 User=freerad
 Group=freerad
 RuntimeDirectory=freeradius
+IPAddressDeny=any
+IPAddressAllow=localhost
 ExecStartPre=/usr/sbin/freeradius -XC -d /etc/radiusserverkit/raddb
 ExecStart=/usr/sbin/freeradius -f -l stdout -d /etc/radiusserverkit/raddb
 Restart=on-failure
@@ -85,8 +89,7 @@ After=network.target
 [Service]
 User=rskweb
 Group=rskweb
-Environment=PYTHONPATH=/opt/radiusserverkit/current/server
-ExecStart=/usr/bin/python3 -m rsk_server.web
+ExecStart=/opt/radiusserverkit/current/bin/rsk-server
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
@@ -132,6 +135,7 @@ ExecStop=/usr/sbin/nginx -s quit -c /etc/radiusserverkit/nginx.conf
 WantedBy=multi-user.target
 UNIT
 nginx -t -c "$CONF/nginx.conf"
+freeradius -XC -d "$CONF/raddb" >/dev/null
 old="$(readlink -f "$BASE/current" || true)"
 if [[ -n "$old" && -d "$old" && "$old" != "$BASE/current" ]]; then ln -sfn "$old" "$BASE/previous"; fi
 ln -sfn "$release" "$BASE/current"
@@ -141,6 +145,11 @@ if ! systemctl enable --now rsk-radius rsk-web rsk-nginx || ! systemctl restart 
     echo "FAIL: service startup failed; check journalctl";exit 1
 fi
 for unit in rsk-radius rsk-web rsk-nginx mariadb; do systemctl is-active "$unit"; done
+if ss -H -lun | awk '{print $5}' | grep -E ':(1812|1813)$' | grep -Ev '^(127[.]0[.]0[.]1|\[::1\]|::1):'; then
+    systemctl stop rsk-radius
+    echo "FAIL: unexpected non-loopback RADIUS listener; stopped managed RADIUS" >&2
+    exit 1
+fi
 echo "Installation completed. Production RADIUS and HTTPS bind loopback only. Physical NAS, SQL integration and external HTTPS exposure require explicit configuration."
 echo "Read initial admin password using sudo cat /etc/radiusserverkit/admin-initial-password, then change with sudo htpasswd /etc/radiusserverkit/web.htpasswd admin"
 echo "SSH tunnel: ssh -L 8443:127.0.0.1:443 user@host; browse https://localhost:8443 after verifying certificate."

@@ -1,9 +1,8 @@
-.venv/
-__pycache__/
-*.pyc
-build/
-config/targets.json
-*.pem
+/target/
+/bin/
+/build/
 *.key
-*.p12
+*.pem
 *.pcap
+*.p12
+config/target.json

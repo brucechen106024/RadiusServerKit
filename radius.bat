@@ -1,9 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-if not exist ".venv\Scripts\python.exe" (
-    echo Run bootstrap.bat first.
-    exit /b 1
+if not exist bin\windows\radiusctl.exe (
+    echo Run build_release.bat first.
+    exit /b 2
 )
-".venv\Scripts\python.exe" radius.py %*
+bin\windows\radiusctl.exe %*
 exit /b %errorlevel%

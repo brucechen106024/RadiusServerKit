@@ -1,8 +1,11 @@
 @echo off
+setlocal
 cd /d "%~dp0"
-if exist ".venv\Scripts\python.exe" (
-  ".venv\Scripts\python.exe" tools\package_source.py
+set /p VER=<VERSION
+set "OUT=..\RadiusServerKit-v%VER%-Rust-source.zip"
+if exist Cargo.lock (
+  tar -a -cf "%OUT%" Cargo.toml Cargo.lock VERSION README.md crates apps webui docs config scripts tools tests *.bat radius.ps1 radius.sh
 ) else (
-  python tools\package_source.py
+  tar -a -cf "%OUT%" Cargo.toml VERSION README.md crates apps webui docs config scripts tools tests *.bat radius.ps1 radius.sh
 )
 exit /b %errorlevel%

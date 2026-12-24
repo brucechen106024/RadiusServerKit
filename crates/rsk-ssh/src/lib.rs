@@ -1,0 +1,124 @@
+//! OpenSSH adapter. SSH implementation is delegated to the OS tool, not reimplemented.
+use anyhow::{anyhow,bail,Result};
+use rsk_core::{capture,capture_input,remote_command,state_dir,Target,Outcome};
+use std::{fs,path::{Path,PathBuf},process::{Command,Stdio}};
+
+pub struct Ssh { pub target:Target, dir:PathBuf }
+impl Ssh {
+    pub fn new(target:Target)->Result<Self>{
+        target.validate()?;let dir=state_dir()?.join("ssh").join(target.id());fs::create_dir_all(&dir)?;
+        #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;fs::set_permissions(&dir,fs::Permissions::from_mode(0o700))?;}
+        Ok(Self{target,dir})
+    }
+    fn key(&self)->PathBuf{self.dir.join("id_ed25519")}
+    fn known(&self)->PathBuf{self.dir.join("known_hosts")}
+    fn config(&self)->PathBuf{self.dir.join("empty_config")}
+    fn host(&self)->String{format!("{}@{}",self.target.username,self.target.host)}
+    fn scp_host(&self)->String{if self.target.host.contains(':'){format!("{}@[{}]",self.target.username,self.target.host)}else{self.host()}}
+    fn options(&self,cmd:&mut Command,copy:bool,batch:bool)->Result<()> {
+        if !self.known().is_file() || !self.key().is_file(){bail!("Target not enrolled")}
+        let pin=capture(Command::new("ssh-keygen").args(["-E","sha256","-lf"]).arg(self.known()))?.ensure("check host pin")?;
+        let pins:Vec<_>=pin.stdout.lines().filter_map(|l|l.split_whitespace().nth(1)).collect();
+        if pins.is_empty()||pins.iter().any(|f|*f!=self.target.fingerprint.as_str()){bail!("Pinned host key file changed");}
+        let config=self.config();if !config.exists(){fs::write(&config,b"")?;}
+        let known=self.known().to_string_lossy().replace('\\',"/");
+        if known.contains('"'){bail!("Unsupported state path");}
+        // Strictly pin this profile, ignore personal/global ssh_config and other known hosts.
+        cmd.arg("-F").arg(config).arg(if copy{"-P"}else{"-p"}).arg(self.target.port.to_string())
+            .arg("-i").arg(self.key()).arg("-o").arg("IdentitiesOnly=yes")
+            .arg("-o").arg("StrictHostKeyChecking=yes")
+            .arg("-o").arg(format!("UserKnownHostsFile=\"{known}\""))
+            .arg("-o").arg(format!("GlobalKnownHostsFile=\"{known}\""))
+            .arg("-o").arg("UpdateHostKeys=no").arg("-o").arg("ConnectTimeout=15")
+            .arg("-o").arg("ServerAliveInterval=15").arg("-o").arg("ServerAliveCountMax=3")
+            .arg("-o").arg(if batch{"BatchMode=yes"}else{"BatchMode=no"});
+        if batch {cmd.arg("-o").arg("PreferredAuthentications=publickey");}
+        Ok(())
+    }
+    /// Match an out-of-band fingerprint. ssh-keyscan is never accepted merely because it returned a key.
+    pub fn enroll(&self,build:bool)->Result<()>{
+        if self.known().exists(){
+            let prev=capture(Command::new("ssh-keygen").arg("-E").arg("sha256").arg("-lf").arg(self.known()))?.ensure("read existing pin")?;
+            let fps:Vec<&str>=prev.stdout.lines().filter_map(|l|l.split_whitespace().nth(1)).collect();
+            if fps.is_empty() || fps.iter().any(|f|*f!=self.target.fingerprint.as_str()){bail!("Existing pin differs; review and remove old profile manually");}
+        } else {
+            let result=capture(Command::new("ssh-keyscan").arg("-T").arg("5").arg("-p").arg(self.target.port.to_string()).arg(&self.target.host))?;
+            let mut matched=Vec::new();
+            for line in result.stdout.lines().filter(|line| !line.starts_with('#')&&!line.trim().is_empty()){
+                let parts:Vec<_>=line.split_whitespace().collect(); if parts.len()!=3{continue;}
+                // ssh-keygen reads the candidate from stdin. The host field is reconstructed below.
+                let fp=capture_input(Command::new("ssh-keygen").args(["-E","sha256","-lf","-"]),format!("{line}\n").as_bytes())?;
+                if fp.exit_code==0 && fp.stdout.split_whitespace().any(|v|v==self.target.fingerprint){
+                    let host=if self.target.port==22 {self.target.host.clone()} else {format!("[{}]:{}",self.target.host,self.target.port)};
+                    matched.push(format!("{host} {} {}\n",parts[1],parts[2]));
+                }
+            }
+            if matched.is_empty(){bail!("Host key not matched. Verify the SHA256 fingerprint directly on the Ubuntu console.");}
+            fs::write(self.known(),matched.join(""))?;
+        }
+        if !self.key().exists(){
+            capture(Command::new("ssh-keygen").args(["-t","ed25519","-N","","-C","RadiusServerKit"]).arg("-f").arg(self.key()))?.ensure("generate key")?;
+            #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;fs::set_permissions(self.key(),fs::Permissions::from_mode(0o600))?;}
+            #[cfg(windows)] {
+                let who=capture(&mut Command::new("whoami"))?.ensure("Windows account")?.stdout.trim().to_string();
+                let out=capture(Command::new("icacls").arg(self.key()).args(["/inheritance:r","/grant:r",&format!("{who}:F")]))?;
+                if out.exit_code!=0 {fs::remove_file(self.key())?;bail!("Could not protect private key ACL");}
+            }
+        }
+        let public=fs::read_to_string(self.key().with_extension("pub"))?;
+        let public=public.trim();
+        if !public.starts_with("ssh-ed25519 ") || public.contains('\n') || public.contains('\r'){bail!("Unexpected public key format");}
+        let script=r#"umask 077; mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; touch "$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"; grep -Fqx -- "$1" "$HOME/.ssh/authorized_keys" || printf '%s\n' "$1" >> "$HOME/.ssh/authorized_keys""#;
+        // First password is entered directly into OpenSSH's console prompt.
+        let mut cmd=Command::new("ssh");self.options(&mut cmd,false,false)?;
+        let status=cmd.arg("-T").arg(self.host()).arg(remote_command(&["sh","-c",script,"sh",public])).status()?;
+        if !status.success(){bail!("Enrollment login failed");}
+        self.exec(&["id"],false)?.ensure("Key authentication verification")?;
+        rsk_core::save_target(&self.target,build)?;
+        Ok(())
+    }
+    pub fn exec(&self,args:&[&str],sudo:bool)->Result<Outcome>{
+        let mut cmd=Command::new("ssh");self.options(&mut cmd,false,true)?;
+        let mut all=Vec::new();if sudo{all.extend(["sudo","-n","--"]);}all.extend_from_slice(args);
+        capture(cmd.arg("-T").arg(self.host()).arg(remote_command(&all)))
+    }
+    pub fn exec_interactive(&self,args:&[&str],sudo:bool)->Result<()>{
+        let mut cmd=Command::new("ssh"); self.options(&mut cmd,false,true)?;
+        let mut all=Vec::new();if sudo{all.extend(["sudo","--"]);}all.extend_from_slice(args);
+        let status=cmd.arg("-t").arg(self.host()).arg(remote_command(&all)).stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit()).status()?;
+        if !status.success(){bail!("Remote operation failed: {status}");}Ok(())
+    }
+    fn transfer(&self,local:&Path,remote:&str,upload:bool)->Result<()>{
+        assert_remote_path(remote)?;
+        let path=local.to_str().ok_or_else(||anyhow!("Non-UTF8 local path"))?.replace('\\',"/");
+        if path.contains('"')||path.contains('\n')||path.contains('\r'){bail!("Unsafe SFTP path");}
+        let line=if upload{format!("put \"{path}\" {remote}\n")}else{format!("get {remote} \"{path}\"\n")};
+        let mut cmd=Command::new("sftp");self.options(&mut cmd,true,true)?;
+        capture_input(cmd.args(["-b","-"]).arg(self.scp_host()),line.as_bytes())?.ensure("SFTP transfer")?;Ok(())
+    }
+    pub fn upload(&self,local:&Path,remote:&str)->Result<()>{self.transfer(local,remote,true)}
+    pub fn download(&self,remote:&str,local:&Path)->Result<()>{self.transfer(local,remote,false)}
+    pub fn staging(&self)->Result<Stage<'_>>{
+        let out=self.exec(&["mktemp","-d","/tmp/rsk-stage.XXXXXXXX"],false)?.ensure("create stage")?;
+        let path=out.stdout.trim().to_string();assert_remote_path(&path)?;
+        let suffix=path.strip_prefix("/tmp/rsk-stage.").ok_or_else(||anyhow!("Invalid stage path"))?;
+        if suffix.len()!=8 || !suffix.bytes().all(|x|x.is_ascii_alphanumeric()){bail!("Unexpected stage path");}
+        Ok(Stage{ssh:self,path})
+    }
+    pub fn tunnel(&self,local:u16)->Result<()>{
+        if local==0{bail!("Invalid port")}
+        let mut cmd=Command::new("ssh");self.options(&mut cmd,false,true)?;
+        let status=cmd.args(["-N","-o","ExitOnForwardFailure=yes","-L",&format!("127.0.0.1:{local}:127.0.0.1:443")]).arg(self.host()).status()?;
+        if !status.success(){bail!("Tunnel failed")}Ok(())
+    }
+}
+pub fn assert_remote_path(p:&str)->Result<()>{
+    if !p.starts_with("/tmp/rsk-stage.") || p.contains("..") || !p.bytes().all(|b| b.is_ascii_alphanumeric()|| b"/._-".contains(&b)){bail!("Unsafe staging path");}
+    Ok(())
+}
+pub struct Stage<'a>{pub ssh:&'a Ssh,pub path:String}
+impl Drop for Stage<'_>{fn drop(&mut self){let _=self.ssh.exec(&["rm","-rf","--",&self.path],false);}}
+#[cfg(test)] mod tests{
+    use super::*;
+    #[test]fn path_restrictions(){assert!(assert_remote_path("/tmp/rsk-stage.abCD1234/file.tar.gz").is_ok());for x in ["/etc/passwd","/tmp/rsk-stage.x/../etc","/tmp/rsk-stage.x;id"]{assert!(assert_remote_path(x).is_err());}}
+}

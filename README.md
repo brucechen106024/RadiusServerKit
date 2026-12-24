@@ -1,72 +1,76 @@
-# RadiusServerKit v0.1.0-alpha.1
+# RadiusServerKit v0.2.0-alpha.1 Rust Edition
 
-Windows → Headless Ubuntu 22.04 / 24.04 LTS through SSH. RADIUS deployment controller and isolated virtual 802.1X lab foundation.
+**Uncompiled source alpha, not production-ready.** This release migrates self-owned controller/service/test code to Rust and includes a native Slint desktop UI plus Axum local/Ubuntu WebUI. It uses OS OpenSSH, OpenSSL, FreeRADIUS, Nginx, MariaDB, hostapd, wpa_supplicant, nftables and Linux networking tools. No Python/Node.js application runtime. The Rust compiler and Cargo are unavailable in the source preparation environment; Cargo registry/network/toolchain unavailable. No executable, Cargo.lock or Rust test PASS is claimed. Follow VALIDATION.md.
 
-**Alpha engineering build — not production-ready.** Local unit tests and syntax checks passed, but no Ubuntu host, FreeRADIUS, hostapd, or actual SSH environment was available here. Remote deployment and EAPOL testing remain unverified. Read docs/IMPLEMENTATION_STATUS.md before use. Deploy only to a disposable, dedicated Ubuntu VM with console access. The implementation does not yet satisfy the complete approved scope.
+## Differences from original plan
+- Last UI selection inferred from the explicit start authorization: Slint + local HTML WebUI + CLI on Windows, HTML WebUI on Ubuntu.
+- OpenSSH / SFTP command adapter replaces planned russh in this source alpha, so first password entry happens in the terminal. No password argument, no plaintext storage. Native Rust SSH library may be added after real validation.
+- Windows and a separate Ubuntu 22.04 build host have individual saved profiles. Linux builds on the remote host, downloads binaries, verifies SHA-256.
+- Slint uses official standard widget library. Check Slint license obligations for distribution, and provide required attribution.
+- Existing Python alpha is preserved separately, not shipped as a runtime dependency. Do not update Python alpha in place with this release.
 
-## Quick start (Windows CMD)
-1. Extract project, install Python 3.10+ and use a fresh Ubuntu Server with OpenSSH enabled. Ubuntu account must have sudo permission.
-2. On Ubuntu console, obtain the SSH host fingerprint (choose the key used by the SSH server):
-   `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
-   Verify the SHA256 fingerprint out of band. If the SSH server negotiates a different host key, verify that key independently; do not blindly accept a mismatch.
-3. At Windows CMD run:
+## Prerequisites
+Windows 10/11 x64: Rust stable x86_64-pc-windows-msvc, Visual Studio Build Tools C++ workload / Windows SDK, OpenSSH Client (ssh, ssh-keygen, ssh-keyscan, sftp), and tar.
+Ubuntu 22.04 dedicated build host: Rust stable/Cargo, C linker and compiler (build-essential), OpenSSH and tar, network to Cargo crates registry; can be separate from the deployment host. Use a verified and licensed Slint version compatible with chosen Rust toolchain. First cargo build generates Cargo.lock; commit and use it for reproducibility.
+Ubuntu 22.04 or 24.04 dedicated disposable target: OpenSSH, sudo, apt repository connectivity, systemd, kernel networking namespace capabilities. No Rust/Cargo on the deployment target.
+
+## Windows build and deployment
+From Windows CMD, extract source and enter directory.
 
     bootstrap.bat
-    connect.bat --host 192.168.1.20 --username ubuntu --fingerprint SHA256:VERIFIED_FINGERPRINT
+    verify.bat
+    build_release.bat
+
+Get each SSH host SHA256 fingerprint independently at its physical or VM console:
+    
+    sudo ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub
+
+If negotiation uses a different host key, verify that actual key out-of-band; never accept an unverified mismatch.
+Enroll build host separately (example placeholders; use real IP and verified fingerprint):
+
+    radius.bat connect --build-host --host BUILD_HOST_IP --username ubuntu --fingerprint SHA256:VERIFIED_BUILD_FINGERPRINT
+    radius.bat build-linux --confirm
+
+Enroll the deployment host:
+
+    connect.bat --host DEPLOY_HOST_IP --username ubuntu --fingerprint SHA256:VERIFIED_DEPLOY_FINGERPRINT
     radius.bat check
-    deploy.bat --sudo-password --confirm
+    deploy.bat --confirm --interactive
     status.bat
-    radius.bat lab-preflight --sudo-password
-    radius.bat lab-direct --sudo-password
-    radius.bat lab-wired --sudo-password
+
+The first connection uses OpenSSH console prompt. A dedicated per-target Ed25519 key with restricted local file permissions is created; it is not encrypted at rest, protect the user storage. Host fingerprint verified each operation; no automatic acceptance or unrestricted sudo grants. Local UI jobs use sudo -n; if password required, execute operation through CLI with --interactive. No secrets in the project config, command line or reports.
+
+To rebuild both Windows and Linux after enrollment:
+
+    build_release.bat --all
+
+Linux output: bin/linux/x86_64 or bin/linux/aarch64, rsk-server and rsk-helper plus Cargo.lock and manifest.json. Ubuntu 22.04 build baseline required; Ubuntu 24.04 deployment compatibility must be verified. ARM64 builds require an ARM64 build host; no automatic cross-compilation claim.
+
+## UI
+- open_studio.bat: native Slint desktop GUI using same Rust action core.
+- open_webui.bat: Axum Windows loopback HTTP localhost UI, operation jobs and output. Enrollment remains CLI.
+- radius.bat tunnel: authenticated SSH tunnel from local 8443 to remote loopback HTTPS 443. Verify and trust server TLS certificate independently, then visit https://localhost:8443. Obtain initial admin password via authorized Ubuntu console command `sudo cat /etc/radiusserverkit/admin-initial-password`; set new password with `sudo htpasswd /etc/radiusserverkit/web.htpasswd admin`, remove initial password file. Do not skip certificate validation.
+- Ubuntu UI is read-only in this alpha, reporting services, capabilities, JSON reports; privileged operations via Windows SSH.
+
+## Lab
+    radius.bat lab-preflight --interactive
+    radius.bat lab-direct --confirm --interactive
+    radius.bat lab-wired --confirm --interactive
+    radius.bat lab-wired-keep --confirm --interactive
     radius.bat report
-    open_webui.bat
+    accept_remote.bat
 
-   CLI prompts for passwords; never store them on the command line. The Windows GUI binds loopback only and requires a per-process token. Target data (host/user/port/pinned fingerprint) and a per-target SSH key are stored under LocalAppData/RadiusServerKit (or user home fallback). Key is protected by local file permissions; it is not encrypted at rest, so protect the Windows account and storage. On first deployment, apt downloads packages from Ubuntu repositories. The controller does not change SSH or host firewall rules.
-4. To access Ubuntu WebUI, establish a tunnel using the existing SSH login/key:
-   
-    ssh -L 8443:127.0.0.1:443 ubuntu@192.168.1.20
+The private test CA and virtual namespaces are separate from the production listener. Lab wired test uses one authenticator, one supplicant, real EAPOL plus private ICMP gate (not a continuous bridge/VLAN controller). Default cleanup kills its own child processes and removes its own namespaces. Keep mode retains private evidence only; live interactive lab retention, crash cleanup, wireless, VLAN, accounting/CoA not implemented; wireless explicitly BLOCKED. Root-only PCAP can contain sensitive material; no public PCAP download in alpha. No alteration of physical NIC or existing SSH management route.
 
-   If using RadiusServerKit-generated key, add `-i` and its absolute path. On Ubuntu, retrieve initial admin credential with `sudo cat /etc/radiusserverkit/admin-initial-password`; change it using `sudo htpasswd /etc/radiusserverkit/web.htpasswd admin`, then remove the initial password file. Export the server TLS certificate `/etc/radiusserverkit/web.pem`, verify its SHA256 fingerprint independently and trust it explicitly in a test browser/OS; never ignore certificate validation. Visit https://localhost:8443.
+## Standalone PKI
+On Linux, after compiling rsk-helper:
+    
+    bash tests/test_pki.sh target/release/rsk-helper
 
-## Operations
-- `radius.bat check`: remote read-only environment inventory.
-- `radius.bat deploy --sudo-password --confirm`: versioned deployment.
-- `radius.bat update --sudo-password --confirm`: reinstall/reconcile dependencies and activate new immutable application release; preserves config/credentials. This is not binary delta transfer.
-- `radius.bat status`: RADIUS, Nginx, MariaDB and web service states.
-- `radius.bat lab-direct --sudo-password`: isolated RADIUS test, valid/invalid password and EAP-TLS if eapol_test installed.
-- `radius.bat lab-wired --sudo-password`: isolated wired EAP-TLS test with ICMP gate and EAPOL capture. One client, one-shot data-plane gate only.
-- `radius.bat lab-wired-keep --sudo-password`: retain root-only evidence (PCAP and logs); process/network cleanup still runs. NOT interactive retained virtual lab.
-- `radius.bat lab-clean --sudo-password --confirm`: remove retained evidence only when no associated namespace is present; orphan namespace requires manual review.
-- `radius.bat test --sudo-password`: direct and wired tests and explicit BLOCKED wireless case. A nonzero result is expected until remaining features are implemented.
-- `radius.bat rollback --sudo-password --confirm`: previous application release symlink.
-- `radius.bat repair --sudo-password --confirm`: syntax checks and service restart.
-- `radius.bat uninstall --sudo-password --confirm`: deregister managed units; preserve data and installed packages. Full purge not implemented.
-- `radius.bat reset --sudo-password --confirm`: blocked in alpha (no destructive reset by default).
+Helper subcommands: pki-init-ca, pki-csr, pki-sign, pki-crl, pki-revoke, pki-verify. CA workspace separate from active RADIUS. External CSR supported after operator approves exact CN and DNS, no implicit copying of requested extensions. CA private key access must be protected; generated lab keys are not encrypted. Independent CA / CRL operations do not automatically apply to live RADIUS. Full PKI UI, external CA installation, EAP revocation policy and production CA hardening are pending.
 
-## Safety notes
-- Deploy on disposable Ubuntu only. Installer checks version, marker, existing packages and ports on first run. No automatic firewall change. Initial setup temporarily inhibits apt package service autostart using policy-rc.d, then restores the previous absence of the file. Existing policy-rc.d causes refusal.
-- Default RADIUS, API and HTTPS listeners are loopback. MariaDB installed, but user/NAS SQL integration is not enabled yet. Physical network configuration is intentionally not automatically activated.
-- SSH pin required. Privileged actions fixed commands via sudo; no passwordless unrestricted sudo configuration.
-- Lab network namespace uses disposable veths, no host physical NIC or main routing table changes. Private CA and temporary credential files are neither committed nor included in test reports. Debug evidence may contain sensitive material; restrict access, manually remove after investigation. Do not run lab on a production host until integration testing passes.
-- Lab process cleanup uses recorded PIDs and namespace names; orphaned namespaces require manual recovery in this alpha.
-- WebUI server read-only in alpha; privileged tasks run through Windows SSH. Local users of Ubuntu can reach localhost API, which exposes service/report metadata only; do not place sensitive output there.
-- Update rollback covers application release pointer, not apt package versions or schema migrations; not full transactional deployment.
-
-## Verification
-Run `python -m unittest discover -s tests -v` (OpenSSL required for real PKI test).
-Ubuntu validation must run on both supported versions. Expected reports distinguish PASS, FAIL, BLOCKED and SKIPPED; unexecuted scenarios are not reported as PASS.
-
-
-## Standalone PKI helper (Ubuntu terminal)
-This helper is not linked to the managed RADIUS trust configuration yet. Use a separate workspace, execute one CA operation at a time, and verify CSR identity and DNS authorization manually before signing. External CA chains can be independently verified with the same helper. Use a protected directory, not the project source tree.
-
-    export PYTHONPATH=/opt/radiusserverkit/current/server
-    python3 -m rsk_server.pki_tool --root "$HOME/rsk-private-ca" init
-    python3 -m rsk_server.pki_tool --root "$HOME/rsk-private-ca" csr camera01 --algorithm ECCP256
-    python3 -m rsk_server.pki_tool --root "$HOME/rsk-private-ca" issue camera01 --csr "$HOME/rsk-private-ca/requests/camera01.csr" --role client
-    python3 -m rsk_server.pki_tool --root "$HOME/rsk-private-ca" crl
-    python3 -m rsk_server.pki_tool --root "$HOME/rsk-private-ca" verify "$HOME/rsk-private-ca/issued/camera01.pem" --crl "$HOME/rsk-private-ca/ca.crl.pem" --purpose sslclient
-    python3 -m rsk_server.pki_tool --root "$HOME/rsk-private-ca" revoke camera01
-
-The tool creates unencrypted private keys with restricted permissions for the lab. Production CA must use an approved protected/offline key process. Issuing or revoking a certificate in this standalone workspace does not alter the active FreeRADIUS service.
+## Lifecycle limitations
+Install/update versioned releases, preserve configuration. Nginx and RADIUS bind loopback; managed application should not be exposed directly. MariaDB installed but not yet used for RADIUS SQL auth. Update uploads whole release, not binary delta. Rollback app pointer only; not a transactional package/schema rollback. Uninstall removes owned service units but preserves application/data/packages. Reset and orphan cleanup intentionally blocked. Production physical NAS enrollment and full management unavailable.
+ 
+## Packaging
+package_source.bat creates source ZIP without local state or binaries. package_product.bat requires compiled Windows/Ubuntu files and manifest. Product archive may only be distributed once compile, security and real integration gates pass. Python alpha.1 remains a reference in the prior separate artifact.

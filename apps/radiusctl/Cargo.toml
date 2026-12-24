@@ -1,0 +1,14 @@
+[package]
+name = "radiusctl"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rsk-core.workspace = true
+rsk-ssh.workspace = true
+rsk-deploy.workspace = true
+clap.workspace = true
+axum.workspace = true
+tokio.workspace = true
