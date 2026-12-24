@@ -24,6 +24,58 @@ fn openssh(name: &str) -> Command {
     }
     Command::new(name)
 }
+/// True only when the file holds at least one key and every key has the expected fingerprint.
+fn pinned(known_hosts: &Path, fingerprint: &str) -> Result<bool> {
+    let listed = capture(
+        openssh("ssh-keygen")
+            .args(["-E", "sha256", "-lf"])
+            .arg(known_hosts),
+    )?
+    .ensure("check host pin")?;
+    let mut pins = listed
+        .stdout
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .peekable();
+    Ok(pins.peek().is_some() && pins.all(|p| p == fingerprint))
+}
+/// Keep only the offered keys that match the out-of-band fingerprint, as known_hosts lines.
+fn matching_keys(candidates: &str, target: &Target) -> Result<String> {
+    let host = if target.port == 22 {
+        target.host.clone()
+    } else {
+        format!("[{}]:{}", target.host, target.port)
+    };
+    let mut matched = String::new();
+    for line in candidates
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+    {
+        let parts: Vec<_> = line.split_whitespace().collect();
+        if parts.len() != 3 {
+            continue;
+        }
+        // ssh-keygen reads the candidate from stdin. The host field is reconstructed here.
+        let fp = capture_input(
+            openssh("ssh-keygen").args(["-E", "sha256", "-lf", "-"]),
+            format!("{line}\n").as_bytes(),
+        )?;
+        if fp.exit_code == 0
+            && fp
+                .stdout
+                .split_whitespace()
+                .any(|v| v == target.fingerprint)
+        {
+            matched.push_str(&format!("{host} {} {}\n", parts[1], parts[2]));
+        }
+    }
+    if matched.is_empty() {
+        bail!(
+            "Host key not matched. Verify the SHA256 fingerprint directly on the Ubuntu console."
+        );
+    }
+    Ok(matched)
+}
 pub struct Ssh {
     pub target: Target,
     dir: PathBuf,
@@ -63,18 +115,7 @@ impl Ssh {
         if !self.known().is_file() || !self.key().is_file() {
             bail!("Target not enrolled")
         }
-        let pin = capture(
-            openssh("ssh-keygen")
-                .args(["-E", "sha256", "-lf"])
-                .arg(self.known()),
-        )?
-        .ensure("check host pin")?;
-        let pins: Vec<_> = pin
-            .stdout
-            .lines()
-            .filter_map(|l| l.split_whitespace().nth(1))
-            .collect();
-        if pins.is_empty() || pins.iter().any(|f| *f != self.target.fingerprint.as_str()) {
+        if !pinned(&self.known(), &self.target.fingerprint)? {
             bail!("Pinned host key file changed");
         }
         let config = self.config();
@@ -142,6 +183,7 @@ impl Ssh {
             "BatchMode=yes",
             "HashKnownHosts=no",
             "UpdateHostKeys=no",
+            "ForwardAgent=no",
             "ConnectTimeout=5",
         ] {
             cmd.arg("-o").arg(option);
@@ -151,28 +193,16 @@ impl Ssh {
             .arg("-o")
             .arg(format!("GlobalKnownHostsFile=\"{file}\""));
         // Authentication is expected to fail; only the recorded host key matters.
-        capture(cmd.arg("-T").arg(self.host()).arg("exit"))?;
+        let ran = capture(cmd.arg("-T").arg(self.host()).arg("exit"));
         let keys = fs::read_to_string(&probe).unwrap_or_default();
         let _ = fs::remove_file(&probe);
+        ran?;
         Ok(keys)
     }
     /// Match an out-of-band fingerprint. ssh-keyscan is never accepted merely because it returned a key.
     pub fn enroll(&self, build: bool) -> Result<()> {
         if self.known().exists() {
-            let prev = capture(
-                openssh("ssh-keygen")
-                    .arg("-E")
-                    .arg("sha256")
-                    .arg("-lf")
-                    .arg(self.known()),
-            )?
-            .ensure("read existing pin")?;
-            let fps: Vec<&str> = prev
-                .stdout
-                .lines()
-                .filter_map(|l| l.split_whitespace().nth(1))
-                .collect();
-            if fps.is_empty() || fps.iter().any(|f| *f != self.target.fingerprint.as_str()) {
+            if !pinned(&self.known(), &self.target.fingerprint)? {
                 bail!("Existing pin differs; review and remove old profile manually");
             }
         } else {
@@ -192,38 +222,7 @@ impl Ssh {
             {
                 candidates = self.probe_host_key()?;
             }
-            let mut matched = Vec::new();
-            for line in candidates
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
-            {
-                let parts: Vec<_> = line.split_whitespace().collect();
-                if parts.len() != 3 {
-                    continue;
-                }
-                // ssh-keygen reads the candidate from stdin. The host field is reconstructed below.
-                let fp = capture_input(
-                    openssh("ssh-keygen").args(["-E", "sha256", "-lf", "-"]),
-                    format!("{line}\n").as_bytes(),
-                )?;
-                if fp.exit_code == 0
-                    && fp
-                        .stdout
-                        .split_whitespace()
-                        .any(|v| v == self.target.fingerprint)
-                {
-                    let host = if self.target.port == 22 {
-                        self.target.host.clone()
-                    } else {
-                        format!("[{}]:{}", self.target.host, self.target.port)
-                    };
-                    matched.push(format!("{host} {} {}\n", parts[1], parts[2]));
-                }
-            }
-            if matched.is_empty() {
-                bail!("Host key not matched. Verify the SHA256 fingerprint directly on the Ubuntu console.");
-            }
-            fs::write(self.known(), matched.join(""))?;
+            fs::write(self.known(), matching_keys(&candidates, &self.target)?)?;
         }
         if !self.key().exists() {
             capture(
@@ -389,6 +388,64 @@ pub struct Stage<'a> {
 impl Drop for Stage<'_> {
     fn drop(&mut self) {
         let _ = self.ssh.exec(&["rm", "-rf", "--", &self.path], false);
+    }
+}
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+    /// Throwaway key: (scanned-style line, fingerprint).
+    fn key(dir: &Path, name: &str) -> (String, String) {
+        let path = dir.join(name);
+        capture(
+            openssh("ssh-keygen")
+                .args(["-t", "ed25519", "-N", "", "-C", "test", "-f"])
+                .arg(&path),
+        )
+        .unwrap()
+        .ensure("keygen")
+        .unwrap();
+        let public = fs::read_to_string(path.with_extension("pub")).unwrap();
+        let listed = capture(
+            openssh("ssh-keygen")
+                .args(["-E", "sha256", "-lf"])
+                .arg(path.with_extension("pub")),
+        )
+        .unwrap();
+        let fields: Vec<_> = public.split_whitespace().collect();
+        (
+            format!("h {} {}\n", fields[0], fields[1]),
+            listed.stdout.split_whitespace().nth(1).unwrap().to_string(),
+        )
+    }
+    #[test]
+    fn host_key_pinning() {
+        let dir = std::env::temp_dir().join(format!("rsk-pin-{}", rsk_core::random_hex(8)));
+        fs::create_dir(&dir).unwrap();
+        let (good, good_fp) = key(&dir, "a");
+        let (other, other_fp) = key(&dir, "b");
+        let target = |fingerprint: &str| Target {
+            host: "h".into(),
+            username: "u".into(),
+            port: 22,
+            fingerprint: fingerprint.into(),
+        };
+        // Expected pin; with several offered keys only the matching one is kept.
+        assert_eq!(matching_keys(&good, &target(&good_fp)).unwrap(), good);
+        let both = format!("# banner\n{other}{good}");
+        assert_eq!(matching_keys(&both, &target(&good_fp)).unwrap(), good);
+        // Wrong pin and failed discovery are refused.
+        assert!(matching_keys(&good, &target(&other_fp)).is_err());
+        assert!(matching_keys("", &target(&good_fp)).is_err());
+        assert!(matching_keys("# no keys\n", &target(&good_fp)).is_err());
+        // A stored known_hosts that was replaced or extended is refused.
+        let known = dir.join("known_hosts");
+        fs::write(&known, &good).unwrap();
+        assert!(pinned(&known, &good_fp).unwrap());
+        fs::write(&known, &other).unwrap();
+        assert!(!pinned(&known, &good_fp).unwrap());
+        fs::write(&known, format!("{good}{other}")).unwrap();
+        assert!(!pinned(&known, &good_fp).unwrap());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
 #[cfg(test)]
