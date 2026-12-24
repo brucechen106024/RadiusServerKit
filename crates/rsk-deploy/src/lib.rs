@@ -1,78 +1,163 @@
 //! Common deployment core for CLI, local Axum and Slint.
-use anyhow::{bail,Context,Result};
-use rsk_core::{capture,random_hex,sha256_file,Outcome,Operation,Target};
-use rsk_ssh::{Ssh,Stage};
-use std::{fs,path::{Path,PathBuf},process::Command};
+use anyhow::{bail, Context, Result};
+use rsk_core::{capture, random_hex, sha256_file, Operation, Outcome, Target};
+use rsk_ssh::{Ssh, Stage};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 struct Scratch(PathBuf);
-impl Scratch {fn new()->Result<Self>{let p=std::env::temp_dir().join(format!("rsk-{}",random_hex(12)));fs::create_dir(&p)?;Ok(Self(p))}}
-impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
-fn pack(root:&Path,archive:&Path,items:&[&str])->Result<()>{
-    let mut cmd=Command::new("tar");cmd.arg("-czf").arg(archive).arg("-C").arg(root).args(items);
-    capture(&mut cmd)?.ensure("pack source")?;Ok(())
+impl Scratch {
+    fn new() -> Result<Self> {
+        let p = std::env::temp_dir().join(format!("rsk-{}", random_hex(12)));
+        fs::create_dir(&p)?;
+        Ok(Self(p))
+    }
 }
-fn send_verified(s:&Stage<'_>,archive:&Path)->Result<String>{
-    let remote=format!("{}/payload.tar.gz",s.path);
-    s.ssh.upload(archive,&remote)?;
-    let actual=s.ssh.exec(&["sha256sum",&remote],false)?.ensure("remote checksum")?;
-    let expected=sha256_file(archive)?;
-    if actual.stdout.split_whitespace().next()!=Some(expected.as_str()){bail!("Upload hash mismatch");}
-    s.ssh.exec(&["tar","-xzf",&remote,"-C",&s.path],false)?.ensure("remote extract")?;
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn pack(root: &Path, archive: &Path, items: &[&str]) -> Result<()> {
+    let mut cmd = Command::new("tar");
+    cmd.arg("-czf").arg(archive).arg("-C").arg(root).args(items);
+    capture(&mut cmd)?.ensure("pack source")?;
+    Ok(())
+}
+fn send_verified(s: &Stage<'_>, archive: &Path) -> Result<String> {
+    let remote = format!("{}/payload.tar.gz", s.path);
+    s.ssh.upload(archive, &remote)?;
+    let actual = s
+        .ssh
+        .exec(&["sha256sum", &remote], false)?
+        .ensure("remote checksum")?;
+    let expected = sha256_file(archive)?;
+    if actual.stdout.split_whitespace().next() != Some(expected.as_str()) {
+        bail!("Upload hash mismatch");
+    }
+    s.ssh
+        .exec(&["tar", "-xzf", &remote, "-C", &s.path], false)?
+        .ensure("remote extract")?;
     Ok(remote)
 }
-pub fn build_linux(target:Target,project:&Path,out:&Path)->Result<Outcome>{
-    let ssh=Ssh::new(target)?; let stage=ssh.staging()?;
-    let tmp=Scratch::new()?;let archive=tmp.0.join("source.tar.gz");
-    let mut items=vec!["Cargo.toml","VERSION","crates","apps","webui"];
-    if project.join("Cargo.lock").is_file(){items.push("Cargo.lock");}
-    pack(project,&archive,&items)?;send_verified(&stage,&archive)?;
+pub fn build_linux(target: Target, project: &Path, out: &Path) -> Result<Outcome> {
+    let ssh = Ssh::new(target)?;
+    let stage = ssh.staging()?;
+    let tmp = Scratch::new()?;
+    let archive = tmp.0.join("source.tar.gz");
+    let mut items = vec!["Cargo.toml", "VERSION", "crates", "apps", "webui"];
+    if project.join("Cargo.lock").is_file() {
+        items.push("Cargo.lock");
+    }
+    pack(project, &archive, &items)?;
+    send_verified(&stage, &archive)?;
     // Entire shell program is fixed; stage path is passed as a quoted argument by Ssh.
-    let script=r#"set -eu; cd "$1"; export PATH="$HOME/.cargo/bin:$PATH"; export CARGO_TARGET_DIR="$1/target"; command -v cargo >/dev/null || { echo 'BLOCKED: install Rust on the dedicated build host' >&2; exit 2; }; . /etc/os-release; [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] || { echo 'Use Ubuntu 24.04 build baseline' >&2; exit 2; }; if [ -f Cargo.lock ]; then cargo build --locked --release -p rsk-server -p rsk-helper; else cargo build --release -p rsk-server -p rsk-helper; fi; uname -m"#;
-    let result=ssh.exec(&["sh","-c",script,"sh",&stage.path],false)?;
-    if result.exit_code!=0{return Ok(result);}
-    let arch=result.stdout.lines().last().unwrap_or("").trim();
-    if !["x86_64","aarch64"].contains(&arch){bail!("Unsupported build architecture");}
-    let output=out.join(arch);fs::create_dir_all(&output)?;
+    let script = r#"set -eu; cd "$1"; export PATH="$HOME/.cargo/bin:$PATH"; export CARGO_TARGET_DIR="$1/target"; command -v cargo >/dev/null || { echo 'BLOCKED: install Rust on the dedicated build host' >&2; exit 2; }; . /etc/os-release; [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] || { echo 'Use Ubuntu 24.04 build baseline' >&2; exit 2; }; if [ -f Cargo.lock ]; then cargo build --locked --release -p rsk-server -p rsk-helper; else cargo build --release -p rsk-server -p rsk-helper; fi; uname -m"#;
+    let result = ssh.exec(&["sh", "-c", script, "sh", &stage.path], false)?;
+    if result.exit_code != 0 {
+        return Ok(result);
+    }
+    let arch = result.stdout.lines().last().unwrap_or("").trim();
+    if !["x86_64", "aarch64"].contains(&arch) {
+        bail!("Unsupported build architecture");
+    }
+    let output = out.join(arch);
+    fs::create_dir_all(&output)?;
     // Keep verified files until all downloads complete, then promote them together.
-    let mut files=vec!["rsk-server","rsk-helper"];
+    let mut files = vec!["rsk-server", "rsk-helper"];
     for name in &files {
-        let path=format!("{}/target/release/{name}",stage.path);
-        let expected=ssh.exec(&["sha256sum",&path],false)?.ensure("binary checksum")?;
-        ssh.download(&path,&tmp.0.join(name))?;
-        let hash=sha256_file(&tmp.0.join(name))?;
-        if expected.stdout.split_whitespace().next()!=Some(hash.as_str()){bail!("Downloaded binary hash mismatch");}
+        let path = format!("{}/target/release/{name}", stage.path);
+        let expected = ssh
+            .exec(&["sha256sum", &path], false)?
+            .ensure("binary checksum")?;
+        ssh.download(&path, &tmp.0.join(name))?;
+        let hash = sha256_file(&tmp.0.join(name))?;
+        if expected.stdout.split_whitespace().next() != Some(hash.as_str()) {
+            bail!("Downloaded binary hash mismatch");
+        }
     }
-    let lock=format!("{}/Cargo.lock",stage.path);
-    let lock_sum=ssh.exec(&["sha256sum",&lock],false)?.ensure("lockfile checksum")?;
-    ssh.download(&lock,&tmp.0.join("Cargo.lock"))?;
-    let lock_hash=sha256_file(&tmp.0.join("Cargo.lock"))?;
-    if lock_sum.stdout.split_whitespace().next()!=Some(lock_hash.as_str()){bail!("Cargo.lock hash mismatch");}
+    let lock = format!("{}/Cargo.lock", stage.path);
+    let lock_sum = ssh
+        .exec(&["sha256sum", &lock], false)?
+        .ensure("lockfile checksum")?;
+    ssh.download(&lock, &tmp.0.join("Cargo.lock"))?;
+    let lock_hash = sha256_file(&tmp.0.join("Cargo.lock"))?;
+    if lock_sum.stdout.split_whitespace().next() != Some(lock_hash.as_str()) {
+        bail!("Cargo.lock hash mismatch");
+    }
     files.push("Cargo.lock");
-    for name in files{fs::copy(tmp.0.join(name),output.join(name))?;}
-    let manifest=serde_json::json!({"version":rsk_core::VERSION,"arch":arch,"sha256":{"rsk-server":sha256_file(&output.join("rsk-server"))?,"rsk-helper":sha256_file(&output.join("rsk-helper"))?,"Cargo.lock":sha256_file(&output.join("Cargo.lock"))?}});
-    fs::write(output.join("manifest.json"),serde_json::to_vec_pretty(&manifest)?)?;
-    Ok(Outcome{exit_code:0,stdout:format!("Build downloaded to {}",output.display()),stderr:result.stderr})
-}
-fn stage_release(project:&Path,ssh:&Ssh)->Result<(Scratch,String)>{
-    let arch=ssh.exec(&["uname","-m"],false)?.ensure("target arch")?.stdout.trim().to_string();
-    if !["x86_64","aarch64"].contains(&arch.as_str()){bail!("Unsupported Linux architecture");}
-    let binaries=project.join("bin/linux").join(&arch);
-    let manifest:serde_json::Value=serde_json::from_slice(&fs::read(binaries.join("manifest.json")).context("Build Linux artifacts first")?)?;
-    if manifest["version"].as_str()!=Some(rsk_core::VERSION)||manifest["arch"].as_str()!=Some(arch.as_str()){bail!("Artifact version/architecture mismatch");}
-    let tmp=Scratch::new()?;let root=tmp.0.join("release");fs::create_dir_all(root.join("bin"))?;fs::create_dir(root.join("scripts"))?;
-    for name in ["rsk-server","rsk-helper"]{
-        let h=sha256_file(&binaries.join(name))?;if manifest["sha256"][name].as_str()!=Some(h.as_str()){bail!("Artifact hash mismatch: {name}");}
-        fs::copy(binaries.join(name),root.join("bin").join(name))?;
+    for name in files {
+        fs::copy(tmp.0.join(name), output.join(name))?;
     }
-    fs::copy(project.join("VERSION"),root.join("VERSION"))?;
-    for script in ["install.sh","manage.sh"] {fs::copy(project.join("scripts").join(script),root.join("scripts").join(script))?;}
-    let archive=tmp.0.join("release.tar.gz");pack(&root,&archive,&["VERSION","bin","scripts"])?;
-    Ok((tmp,archive.to_string_lossy().into_owned()))
+    let manifest = serde_json::json!({"version":rsk_core::VERSION,"arch":arch,"sha256":{"rsk-server":sha256_file(&output.join("rsk-server"))?,"rsk-helper":sha256_file(&output.join("rsk-helper"))?,"Cargo.lock":sha256_file(&output.join("Cargo.lock"))?}});
+    fs::write(
+        output.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest)?,
+    )?;
+    Ok(Outcome {
+        exit_code: 0,
+        stdout: format!("Build downloaded to {}", output.display()),
+        stderr: result.stderr,
+    })
 }
-pub fn run_operation(target:Target,op:Operation,project:&Path,confirm:bool,interactive:bool)->Result<Outcome>{
-    if op.needs_confirmation() && !confirm {bail!("Explicit confirmation required: {}",op.action());}
-    if op==Operation::BuildLinux{return build_linux(target,project,&project.join("bin/linux"));}
-    let ssh=Ssh::new(target)?;
+fn stage_release(project: &Path, ssh: &Ssh) -> Result<(Scratch, String)> {
+    let arch = ssh
+        .exec(&["uname", "-m"], false)?
+        .ensure("target arch")?
+        .stdout
+        .trim()
+        .to_string();
+    if !["x86_64", "aarch64"].contains(&arch.as_str()) {
+        bail!("Unsupported Linux architecture");
+    }
+    let binaries = project.join("bin/linux").join(&arch);
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &fs::read(binaries.join("manifest.json")).context("Build Linux artifacts first")?,
+    )?;
+    if manifest["version"].as_str() != Some(rsk_core::VERSION)
+        || manifest["arch"].as_str() != Some(arch.as_str())
+    {
+        bail!("Artifact version/architecture mismatch");
+    }
+    let tmp = Scratch::new()?;
+    let root = tmp.0.join("release");
+    fs::create_dir_all(root.join("bin"))?;
+    fs::create_dir(root.join("scripts"))?;
+    for name in ["rsk-server", "rsk-helper"] {
+        let h = sha256_file(&binaries.join(name))?;
+        if manifest["sha256"][name].as_str() != Some(h.as_str()) {
+            bail!("Artifact hash mismatch: {name}");
+        }
+        fs::copy(binaries.join(name), root.join("bin").join(name))?;
+    }
+    fs::copy(project.join("VERSION"), root.join("VERSION"))?;
+    for script in ["install.sh", "manage.sh"] {
+        fs::copy(
+            project.join("scripts").join(script),
+            root.join("scripts").join(script),
+        )?;
+    }
+    let archive = tmp.0.join("release.tar.gz");
+    pack(&root, &archive, &["VERSION", "bin", "scripts"])?;
+    Ok((tmp, archive.to_string_lossy().into_owned()))
+}
+pub fn run_operation(
+    target: Target,
+    op: Operation,
+    project: &Path,
+    confirm: bool,
+    interactive: bool,
+) -> Result<Outcome> {
+    if op.needs_confirmation() && !confirm {
+        bail!("Explicit confirmation required: {}", op.action());
+    }
+    if op == Operation::BuildLinux {
+        return build_linux(target, project, &project.join("bin/linux"));
+    }
+    let ssh = Ssh::new(target)?;
     match op{
         Operation::Check=>ssh.exec(&["sh","-c","cat /etc/os-release; uname -m; uname -r; df -h /; ss -lntu; command -v apt-get; command -v systemctl"],false),
         Operation::Deploy|Operation::Update=>{

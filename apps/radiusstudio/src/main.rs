@@ -1,7 +1,7 @@
 //! Native desktop controller. No duplicate deployment logic; uses rsk-deploy.
+use rsk_core::{load_profile, load_target, Operation};
 use slint::ComponentHandle;
-use rsk_core::{load_target,load_profile,Operation};
-slint::slint!{
+slint::slint! {
     import { VerticalBox, HorizontalBox, Button, ComboBox, CheckBox, TextEdit } from "std-widgets.slint";
     export component Studio inherits Window {
         title: "RadiusServerKit Studio";
@@ -27,24 +27,38 @@ slint::slint!{
         }
     }
 }
-fn main()->anyhow::Result<()> {
-    let ui=Studio::new().map_err(|e|anyhow::anyhow!("{e}"))?;
-    if let Ok(t)=load_target(){ui.set_target(format!("{}@{}:{} · {}",t.username,t.host,t.port,t.fingerprint).into());}
-    let weak=ui.as_weak();
-    ui.on_execute(move|action,confirm|{
-        let Some(window)=weak.upgrade() else{return};
-        if window.get_busy(){return;}
-        window.set_busy(true);window.set_output("Working…".into());
-        let weak=weak.clone();let command=action.to_string();
-        std::thread::spawn(move||{
-            let result=(||{
-                let op=Operation::parse(&command)?;let target=load_profile(op==Operation::BuildLinux)?;
-                let project=std::env::current_dir()?;
-                let output=rsk_deploy::run_operation(target,op,&project,confirm,false)?;
-                Ok::<String,anyhow::Error>(serde_json::to_string_pretty(&output)?)
-            })().unwrap_or_else(|e|format!("ERROR: {e:#}"));
-            let _=slint::invoke_from_event_loop(move||{if let Some(ui)=weak.upgrade(){ui.set_output(result.into());ui.set_busy(false);}});
+fn main() -> anyhow::Result<()> {
+    let ui = Studio::new().map_err(|e| anyhow::anyhow!("{e}"))?;
+    if let Ok(t) = load_target() {
+        ui.set_target(format!("{}@{}:{} · {}", t.username, t.host, t.port, t.fingerprint).into());
+    }
+    let weak = ui.as_weak();
+    ui.on_execute(move |action, confirm| {
+        let Some(window) = weak.upgrade() else { return };
+        if window.get_busy() {
+            return;
+        }
+        window.set_busy(true);
+        window.set_output("Working…".into());
+        let weak = weak.clone();
+        let command = action.to_string();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let op = Operation::parse(&command)?;
+                let target = load_profile(op == Operation::BuildLinux)?;
+                let project = std::env::current_dir()?;
+                let output = rsk_deploy::run_operation(target, op, &project, confirm, false)?;
+                Ok::<String, anyhow::Error>(serde_json::to_string_pretty(&output)?)
+            })()
+            .unwrap_or_else(|e| format!("ERROR: {e:#}"));
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_output(result.into());
+                    ui.set_busy(false);
+                }
+            });
         });
     });
-    ui.run().map_err(|e|anyhow::anyhow!("{e}"))?;Ok(())
+    ui.run().map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(())
 }
