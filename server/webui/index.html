@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RadiusServerKit · Server</title><style>
+*{box-sizing:border-box}body{font:15px system-ui;margin:0;background:#edf2f8;color:#17283f}header{background:#142843;color:#fff;display:flex;align-items:center;justify-content:space-between;padding:18px 5vw}main{max-width:1200px;margin:30px auto;padding:0 20px}h1{font-size:28px;margin-bottom:6px}p{color:#52647a}section{padding:22px;border-radius:12px;background:white;border:1px solid #dce4ed;margin:16px 0}h2{font-size:18px;margin:0 0 14px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.tile{border:1px solid #dbe6f0;border-radius:8px;padding:14px}.label{font-size:13px;color:#64748b}.value{font-size:20px;font-weight:700;margin-top:8px}.pass{color:#13804d}.fail{color:#b93736}.unknown{color:#a36a08}table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:12px;border-bottom:1px solid #e1e7ed;text-align:left}button{padding:9px 16px;background:#195a9b;color:white;border:0;border-radius:6px;cursor:pointer}ul{padding-left:20px}a{color:#195a9b}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}details{margin:10px 0}#err{color:#b93736}
+</style>
+<header><strong>RadiusServerKit</strong><span id="version">Server console</span></header>
+<main><h1>System overview</h1><p id="mode"></p><button id="refresh">Refresh</button><p id="err"></p>
+<section><h2>Service health</h2><div class="grid" id="services"></div></section>
+<section><h2>Virtual lab capabilities</h2><div class="grid" id="tools"></div></section>
+<section><h2>Test runs</h2><table><thead><tr><th>Run ID</th><th>Mode</th><th>Status</th><th>Cases</th><th>Report</th></tr></thead><tbody id="runs"></tbody></table><div id="detail"></div></section>
+<section><h2>Current release limitations</h2><ul id="limits"></ul></section></main>
+<script>
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
+const id=x=>document.getElementById(x);
+function tile(name,val,cls){const d=el("div",undefined,"tile");d.append(el("div",name,"label"),el("div",val,"value "+cls));return d}
+async function refresh(){try{
+const [s,r]=await Promise.all([fetch("/api/status").then(x=>x.json()),fetch("/api/reports").then(x=>x.json())]);
+id("version").textContent=s.version;id("mode").textContent=s.mode;
+id("services").replaceChildren(...Object.entries(s.services).map(([k,v])=>tile(k,v,v==="active"?"pass":"fail")));
+id("tools").replaceChildren(...Object.entries(s.capabilities.tools).map(([k,v])=>tile(k,v?"Available":"Missing",v?"pass":"unknown")));
+id("limits").replaceChildren(...s.limitations.map(x=>el("li",x)));id("runs").replaceChildren();id("detail").replaceChildren();
+for(const run of r){const tr=el("tr");for(const v of [run.run_id,run.mode,run.status,run.cases.length])tr.append(el("td",v));const td=el("td"),a=el("a","JSON");a.href="/api/report/"+run.run_id;td.append(a);tr.append(td);id("runs").append(tr);const d=el("details");d.append(el("summary",run.run_id+" · "+run.status),el("pre",JSON.stringify(run.cases,null,2)));id("detail").append(d)}
+if(!r.length){const t=el("tr"),c=el("td","No test runs recorded");c.colSpan=5;t.append(c);id("runs").append(t)}id("err").textContent="";
+}catch(e){id("err").textContent="Unable to load service data: "+e.message}}
+id("refresh").onclick=refresh;refresh();
+</script></html>
