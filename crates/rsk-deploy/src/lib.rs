@@ -27,7 +27,7 @@ pub fn build_linux(target:Target,project:&Path,out:&Path)->Result<Outcome>{
     if project.join("Cargo.lock").is_file(){items.push("Cargo.lock");}
     pack(project,&archive,&items)?;send_verified(&stage,&archive)?;
     // Entire shell program is fixed; stage path is passed as a quoted argument by Ssh.
-    let script=r#"set -eu; cd "$1"; export PATH="$HOME/.cargo/bin:$PATH"; export CARGO_TARGET_DIR="$1/target"; command -v cargo >/dev/null || { echo 'BLOCKED: install Rust on the dedicated build host' >&2; exit 2; }; . /etc/os-release; [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 22.04 ] || { echo 'Use Ubuntu 22.04 build baseline' >&2; exit 2; }; if [ -f Cargo.lock ]; then cargo build --locked --release -p rsk-server -p rsk-helper; else cargo build --release -p rsk-server -p rsk-helper; fi; uname -m"#;
+    let script=r#"set -eu; cd "$1"; export PATH="$HOME/.cargo/bin:$PATH"; export CARGO_TARGET_DIR="$1/target"; command -v cargo >/dev/null || { echo 'BLOCKED: install Rust on the dedicated build host' >&2; exit 2; }; . /etc/os-release; [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] || { echo 'Use Ubuntu 24.04 build baseline' >&2; exit 2; }; if [ -f Cargo.lock ]; then cargo build --locked --release -p rsk-server -p rsk-helper; else cargo build --release -p rsk-server -p rsk-helper; fi; uname -m"#;
     let result=ssh.exec(&["sh","-c",script,"sh",&stage.path],false)?;
     if result.exit_code!=0{return Ok(result);}
     let arch=result.stdout.lines().last().unwrap_or("").trim();

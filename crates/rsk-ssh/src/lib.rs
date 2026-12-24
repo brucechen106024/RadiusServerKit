@@ -3,6 +3,17 @@ use anyhow::{anyhow,bail,Result};
 use rsk_core::{capture,capture_input,remote_command,state_dir,Target,Outcome};
 use std::{fs,path::{Path,PathBuf},process::{Command,Stdio}};
 
+/// On Windows always use the built-in OpenSSH client. A PATH lookup can pick another build (for
+/// example the one shipped with Git), which parses the quoted options differently.
+fn openssh(name:&str)->Command{
+    #[cfg(windows)] {
+        if let Some(root)=std::env::var_os("SystemRoot"){
+            let path=PathBuf::from(root).join("System32").join("OpenSSH").join(format!("{name}.exe"));
+            if path.is_file(){return Command::new(path);}
+        }
+    }
+    Command::new(name)
+}
 pub struct Ssh { pub target:Target, dir:PathBuf }
 impl Ssh {
     pub fn new(target:Target)->Result<Self>{
@@ -17,7 +28,7 @@ impl Ssh {
     fn scp_host(&self)->String{if self.target.host.contains(':'){format!("{}@[{}]",self.target.username,self.target.host)}else{self.host()}}
     fn options(&self,cmd:&mut Command,copy:bool,batch:bool)->Result<()> {
         if !self.known().is_file() || !self.key().is_file(){bail!("Target not enrolled")}
-        let pin=capture(Command::new("ssh-keygen").args(["-E","sha256","-lf"]).arg(self.known()))?.ensure("check host pin")?;
+        let pin=capture(openssh("ssh-keygen").args(["-E","sha256","-lf"]).arg(self.known()))?.ensure("check host pin")?;
         let pins:Vec<_>=pin.stdout.lines().filter_map(|l|l.split_whitespace().nth(1)).collect();
         if pins.is_empty()||pins.iter().any(|f|*f!=self.target.fingerprint.as_str()){bail!("Pinned host key file changed");}
         let config=self.config();if !config.exists(){fs::write(&config,b"")?;}
@@ -35,19 +46,39 @@ impl Ssh {
         if batch {cmd.arg("-o").arg("PreferredAuthentications=publickey");}
         Ok(())
     }
+    /// Read the offered host key with ssh itself, without authenticating. The result is only a
+    /// candidate: enroll() keeps it solely when it matches the out-of-band fingerprint.
+    fn probe_host_key(&self)->Result<String>{
+        let probe=self.dir.join("probe_known_hosts");let _=fs::remove_file(&probe);
+        let config=self.config();fs::write(&config,b"")?;
+        let file=probe.to_string_lossy().replace('\\',"/");
+        if file.contains('"'){bail!("Unsupported state path");}
+        let mut cmd=openssh("ssh");
+        cmd.arg("-F").arg(config).arg("-p").arg(self.target.port.to_string());
+        for option in ["StrictHostKeyChecking=accept-new","HostKeyAlgorithms=ssh-ed25519","PreferredAuthentications=none",
+            "BatchMode=yes","HashKnownHosts=no","UpdateHostKeys=no","ConnectTimeout=5"] {cmd.arg("-o").arg(option);}
+        cmd.arg("-o").arg(format!("UserKnownHostsFile=\"{file}\"")).arg("-o").arg(format!("GlobalKnownHostsFile=\"{file}\""));
+        // Authentication is expected to fail; only the recorded host key matters.
+        capture(cmd.arg("-T").arg(self.host()).arg("exit"))?;
+        let keys=fs::read_to_string(&probe).unwrap_or_default();let _=fs::remove_file(&probe);
+        Ok(keys)
+    }
     /// Match an out-of-band fingerprint. ssh-keyscan is never accepted merely because it returned a key.
     pub fn enroll(&self,build:bool)->Result<()>{
         if self.known().exists(){
-            let prev=capture(Command::new("ssh-keygen").arg("-E").arg("sha256").arg("-lf").arg(self.known()))?.ensure("read existing pin")?;
+            let prev=capture(openssh("ssh-keygen").arg("-E").arg("sha256").arg("-lf").arg(self.known()))?.ensure("read existing pin")?;
             let fps:Vec<&str>=prev.stdout.lines().filter_map(|l|l.split_whitespace().nth(1)).collect();
             if fps.is_empty() || fps.iter().any(|f|*f!=self.target.fingerprint.as_str()){bail!("Existing pin differs; review and remove old profile manually");}
         } else {
-            let result=capture(Command::new("ssh-keyscan").arg("-T").arg("5").arg("-p").arg(self.target.port.to_string()).arg(&self.target.host))?;
+            let result=capture(openssh("ssh-keyscan").arg("-T").arg("5").arg("-p").arg(self.target.port.to_string()).arg(&self.target.host))?;
+            let mut candidates=result.stdout;
+            // Windows OpenSSH 9.5 ssh-keyscan cannot negotiate with newer servers and returns no keys.
+            if candidates.lines().all(|l|l.starts_with('#')||l.trim().is_empty()){candidates=self.probe_host_key()?;}
             let mut matched=Vec::new();
-            for line in result.stdout.lines().filter(|line| !line.starts_with('#')&&!line.trim().is_empty()){
+            for line in candidates.lines().filter(|line| !line.starts_with('#')&&!line.trim().is_empty()){
                 let parts:Vec<_>=line.split_whitespace().collect(); if parts.len()!=3{continue;}
                 // ssh-keygen reads the candidate from stdin. The host field is reconstructed below.
-                let fp=capture_input(Command::new("ssh-keygen").args(["-E","sha256","-lf","-"]),format!("{line}\n").as_bytes())?;
+                let fp=capture_input(openssh("ssh-keygen").args(["-E","sha256","-lf","-"]),format!("{line}\n").as_bytes())?;
                 if fp.exit_code==0 && fp.stdout.split_whitespace().any(|v|v==self.target.fingerprint){
                     let host=if self.target.port==22 {self.target.host.clone()} else {format!("[{}]:{}",self.target.host,self.target.port)};
                     matched.push(format!("{host} {} {}\n",parts[1],parts[2]));
@@ -57,7 +88,7 @@ impl Ssh {
             fs::write(self.known(),matched.join(""))?;
         }
         if !self.key().exists(){
-            capture(Command::new("ssh-keygen").args(["-t","ed25519","-N","","-C","RadiusServerKit"]).arg("-f").arg(self.key()))?.ensure("generate key")?;
+            capture(openssh("ssh-keygen").args(["-t","ed25519","-N","","-C","RadiusServerKit"]).arg("-f").arg(self.key()))?.ensure("generate key")?;
             #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;fs::set_permissions(self.key(),fs::Permissions::from_mode(0o600))?;}
             #[cfg(windows)] {
                 let who=capture(&mut Command::new("whoami"))?.ensure("Windows account")?.stdout.trim().to_string();
@@ -70,7 +101,7 @@ impl Ssh {
         if !public.starts_with("ssh-ed25519 ") || public.contains('\n') || public.contains('\r'){bail!("Unexpected public key format");}
         let script=r#"umask 077; mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; touch "$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"; grep -Fqx -- "$1" "$HOME/.ssh/authorized_keys" || printf '%s\n' "$1" >> "$HOME/.ssh/authorized_keys""#;
         // First password is entered directly into OpenSSH's console prompt.
-        let mut cmd=Command::new("ssh");self.options(&mut cmd,false,false)?;
+        let mut cmd=openssh("ssh");self.options(&mut cmd,false,false)?;
         let status=cmd.arg("-T").arg(self.host()).arg(remote_command(&["sh","-c",script,"sh",public])).status()?;
         if !status.success(){bail!("Enrollment login failed");}
         self.exec(&["id"],false)?.ensure("Key authentication verification")?;
@@ -78,12 +109,12 @@ impl Ssh {
         Ok(())
     }
     pub fn exec(&self,args:&[&str],sudo:bool)->Result<Outcome>{
-        let mut cmd=Command::new("ssh");self.options(&mut cmd,false,true)?;
+        let mut cmd=openssh("ssh");self.options(&mut cmd,false,true)?;
         let mut all=Vec::new();if sudo{all.extend(["sudo","-n","--"]);}all.extend_from_slice(args);
         capture(cmd.arg("-T").arg(self.host()).arg(remote_command(&all)))
     }
     pub fn exec_interactive(&self,args:&[&str],sudo:bool)->Result<()>{
-        let mut cmd=Command::new("ssh"); self.options(&mut cmd,false,true)?;
+        let mut cmd=openssh("ssh"); self.options(&mut cmd,false,true)?;
         let mut all=Vec::new();if sudo{all.extend(["sudo","--"]);}all.extend_from_slice(args);
         let status=cmd.arg("-t").arg(self.host()).arg(remote_command(&all)).stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit()).status()?;
         if !status.success(){bail!("Remote operation failed: {status}");}Ok(())
@@ -93,7 +124,7 @@ impl Ssh {
         let path=local.to_str().ok_or_else(||anyhow!("Non-UTF8 local path"))?.replace('\\',"/");
         if path.contains('"')||path.contains('\n')||path.contains('\r'){bail!("Unsafe SFTP path");}
         let line=if upload{format!("put \"{path}\" {remote}\n")}else{format!("get {remote} \"{path}\"\n")};
-        let mut cmd=Command::new("sftp");self.options(&mut cmd,true,true)?;
+        let mut cmd=openssh("sftp");self.options(&mut cmd,true,true)?;
         capture_input(cmd.args(["-b","-"]).arg(self.scp_host()),line.as_bytes())?.ensure("SFTP transfer")?;Ok(())
     }
     pub fn upload(&self,local:&Path,remote:&str)->Result<()>{self.transfer(local,remote,true)}
@@ -107,7 +138,7 @@ impl Ssh {
     }
     pub fn tunnel(&self,local:u16)->Result<()>{
         if local==0{bail!("Invalid port")}
-        let mut cmd=Command::new("ssh");self.options(&mut cmd,false,true)?;
+        let mut cmd=openssh("ssh");self.options(&mut cmd,false,true)?;
         let status=cmd.args(["-N","-o","ExitOnForwardFailure=yes","-L",&format!("127.0.0.1:{local}:127.0.0.1:443")]).arg(self.host()).status()?;
         if !status.success(){bail!("Tunnel failed")}Ok(())
     }

@@ -6,3 +6,4 @@
 *.pcap
 *.p12
 config/target.json
+config/targets.json

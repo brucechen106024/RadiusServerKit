@@ -43,6 +43,14 @@ fn fix_links(root:&Path,source:&Path,dir:&Path)->Result<()> {
     }Ok(())
 }
 #[cfg(not(unix))]fn fix_links(_: &Path,_:&Path,_:&Path)->Result<()>{bail!("Linux only")}
+/// Rewrite a wildcard listen address to loopback. Distro defaults may carry a trailing comment.
+fn loopback_only(line:&str)->String{
+    match line.split('#').next().unwrap_or("").trim(){
+        "ipaddr = *"=>"    ipaddr = 127.0.0.1".into(),
+        "ipv6addr = ::"=>"    ipv6addr = ::1".into(),
+        _=>line.to_string(),
+    }
+}
 pub fn make_radius_config(dest:&Path,pki:&Path,lab_password:Option<&str>)->Result<String>{
     if let Some(password)=lab_password { if password.is_empty()||!password.bytes().all(|b|b.is_ascii_hexdigit()){bail!("Invalid isolated lab password");} }
     let source=Path::new("/etc/freeradius/3.0");
@@ -54,10 +62,7 @@ pub fn make_radius_config(dest:&Path,pki:&Path,lab_password:Option<&str>)->Resul
     fs::write(dest.join("clients.conf"),format!("client rsk_loopback {{\n ipaddr = 127.0.0.1\n secret = {secret}\n require_message_authenticator = yes\n}}\n"))?;
     for filename in ["default","inner-tunnel"]{
         let path=dest.join("sites-available").join(filename);
-        if path.exists(){rewrite_regular(&path,|s|s.lines().map(|line|{
-            let trimmed=line.trim();if trimmed=="ipaddr = *" {"    ipaddr = 127.0.0.1".into()}
-            else if trimmed=="ipv6addr = ::" {"    ipv6addr = ::1".into()}else{line.to_string()}
-        }).collect::<Vec<_>>().join("\n")+"\n")?;}
+        if path.exists(){rewrite_regular(&path,|s|s.lines().map(loopback_only).collect::<Vec<_>>().join("\n")+"\n")?;}
     }
     let eap=format!(r#"eap {{
  default_eap_type = tls
@@ -179,4 +184,14 @@ pub fn revoke(root:&Path,identity:&str)->Result<()>{
     let _lock=CaLock::acquire(root)?;
     tool("openssl",&["ca","-config",p(&root.join("openssl.cnf"))?,"-revoke",p(&root.join("issued").join(format!("{identity}.pem")))?])?;
     tool("openssl",&["ca","-config",p(&root.join("openssl.cnf"))?,"-gencrl","-out",p(&root.join("ca.crl.pem"))?])
+}
+#[cfg(test)] mod listen_tests{
+    use super::loopback_only;
+    #[test]fn wildcard_listeners_become_loopback(){
+        assert_eq!(loopback_only("\tipv6addr = ::\t# any.  ::1 == localhost").trim(),"ipv6addr = ::1");
+        assert_eq!(loopback_only("\tipv6addr = ::").trim(),"ipv6addr = ::1");
+        assert_eq!(loopback_only("\tipaddr = *").trim(),"ipaddr = 127.0.0.1");
+        assert_eq!(loopback_only("#\tipv6addr = ::"),"#\tipv6addr = ::");
+        assert_eq!(loopback_only("\tipv6addr = ::1"),"\tipv6addr = ::1");
+    }
 }

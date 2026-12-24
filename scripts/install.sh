@@ -4,7 +4,7 @@ umask 027
 [[ $EUID == 0 ]] || { echo "root required" >&2; exit 1; }
 SRC="$(realpath "${1:?release directory required}")"
 . /etc/os-release
-[[ "$ID" == ubuntu && ( "$VERSION_ID" == 22.04 || "$VERSION_ID" == 24.04 ) ]] || { echo "BLOCKED: unsupported Ubuntu $ID $VERSION_ID"; exit 2; }
+[[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]] || { echo "BLOCKED: unsupported Ubuntu $ID $VERSION_ID"; exit 2; }
 VER="$(cat "$SRC/VERSION")"
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]] || exit 2
 BASE=/opt/radiusserverkit; CONF=/etc/radiusserverkit; DATA=/var/lib/radiusserverkit
@@ -145,7 +145,10 @@ if ! systemctl enable --now rsk-radius rsk-web rsk-nginx || ! systemctl restart 
     echo "FAIL: service startup failed; check journalctl";exit 1
 fi
 for unit in rsk-radius rsk-web rsk-nginx mariadb; do systemctl is-active "$unit"; done
-if ss -H -lun | awk '{print $5}' | grep -E ':(1812|1813)$' | grep -Ev '^(127[.]0[.]0[.]1|\[::1\]|::1):'; then
+# The sockets appear only after the daemon has started; checking earlier would pass vacuously.
+for _ in $(seq 30); do ss -H -lun | awk '{print $4}' | grep -q ':1812$' && break; sleep 1; done
+if ! ss -H -lun | awk '{print $4}' | grep -q ':1812$'; then echo "FAIL: RADIUS is not listening on 1812" >&2; exit 1; fi
+if ss -H -lun | awk '{print $4}' | grep -E ':(1812|1813)$' | grep -Ev '^(127[.]0[.]0[.]1|\[::1\]|::1):'; then
     systemctl stop rsk-radius
     echo "FAIL: unexpected non-loopback RADIUS listener; stopped managed RADIUS" >&2
     exit 1

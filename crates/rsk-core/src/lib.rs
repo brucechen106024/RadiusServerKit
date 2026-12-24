@@ -79,7 +79,7 @@ pub fn capture_input(cmd:&mut Command,input:&[u8])->Result<Outcome> {
 pub enum Operation { Check, Status, Report, Deploy, Update, BuildLinux, LabPreflight, LabDirect, LabWired, LabWiredKeep, LabWireless, Test, Rollback, Repair, LabClean, Reset, Uninstall }
 impl Operation {
     pub fn action(self)->&'static str { match self {Self::Check=>"check",Self::Status=>"status",Self::Report=>"report",Self::Deploy=>"deploy",Self::Update=>"update",Self::BuildLinux=>"build-linux",Self::LabPreflight=>"lab-preflight",Self::LabDirect=>"lab-direct",Self::LabWired=>"lab-wired",Self::LabWiredKeep=>"lab-wired-keep",Self::LabWireless=>"lab-wireless",Self::Test=>"test",Self::Rollback=>"rollback",Self::Repair=>"repair",Self::LabClean=>"lab-clean",Self::Reset=>"reset",Self::Uninstall=>"uninstall"} }
-    pub fn parse(s:&str)->Result<Self> { let s=s.replace('-','_'); Ok(serde_json::from_value(serde_json::Value::String(s)).context("Unknown fixed operation")?) }
+    pub fn parse(s:&str)->Result<Self> { let s=s.replace('-',"_"); Ok(serde_json::from_value(serde_json::Value::String(s)).context("Unknown fixed operation")?) }
     pub fn needs_confirmation(self)->bool { matches!(self,Self::Deploy|Self::Update|Self::BuildLinux|Self::LabDirect|Self::LabWired|Self::LabWiredKeep|Self::LabWireless|Self::Test|Self::Rollback|Self::Repair|Self::LabClean|Self::Reset|Self::Uninstall) }
     pub fn privileged(self)->bool { !matches!(self,Self::Check|Self::Status|Self::Report|Self::BuildLinux) }
 }

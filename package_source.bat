@@ -4,8 +4,8 @@ cd /d "%~dp0"
 set /p VER=<VERSION
 set "OUT=..\RadiusServerKit-v%VER%-Rust-source.zip"
 if exist Cargo.lock (
-  tar -a -cf "%OUT%" Cargo.toml Cargo.lock VERSION README.md crates apps webui docs config scripts tools tests *.bat radius.ps1 radius.sh
+  tar --exclude=targets.json -a -cf "%OUT%" Cargo.toml Cargo.lock VERSION README.md crates apps webui docs config scripts tools tests *.bat radius.ps1 radius.sh
 ) else (
-  tar -a -cf "%OUT%" Cargo.toml VERSION README.md crates apps webui docs config scripts tools tests *.bat radius.ps1 radius.sh
+  tar --exclude=targets.json -a -cf "%OUT%" Cargo.toml VERSION README.md crates apps webui docs config scripts tools tests *.bat radius.ps1 radius.sh
 )
 exit /b %errorlevel%

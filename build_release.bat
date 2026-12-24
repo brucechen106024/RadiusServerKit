@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-call bootstrap.bat
+call "%~dp0bootstrap.bat"
 if errorlevel 1 exit /b %errorlevel%
 if exist Cargo.lock (
     cargo build --locked --release -p radiusctl -p radiusstudio
@@ -18,4 +18,4 @@ if /i "%~1"=="--all" (
     bin\windows\radiusctl.exe build-linux --confirm
     if errorlevel 1 exit /b 1
 )
-echo Windows build complete. Use build_release.bat --all after enrolling the Ubuntu 22.04 build host.
+echo Windows build complete. Use build_release.bat --all after enrolling the Ubuntu 24.04 build host.
