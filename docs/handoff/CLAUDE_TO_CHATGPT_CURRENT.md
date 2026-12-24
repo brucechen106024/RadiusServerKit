@@ -3,7 +3,7 @@
     Project: RadiusServerKit
     Candidate version / branch: 0.2.0-alpha.1 / rust-migration (not pushed); alpha.2 not declared
     Original base SHA: 5fa0fc3 (imported Rust source; did not compile)
-    Candidate code SHA: 32dead7 (documentation commits follow it)
+    Candidate code SHA: 81aedb2 (documentation commits follow it)
     Worktree dirty: no
     Scope: RadiusServerKit only
     Date / agent: 2026-12-25 / Claude Code
@@ -15,6 +15,7 @@
 | af5f159 | sync, review and handoff documents |
 | 861700b | `cargo fmt`, formatting only |
 | 32dead7 | host key pinning tests, `ForwardAgent=no` during discovery, probe file cleanup on error, `accept_remote.bat` full path |
+| 81aedb2 | F8, F9, negative lab cases |
 
 ## Fixes and disposition
 | ID | Problem / root cause | Resolution |
@@ -30,9 +31,14 @@
 | D1 | only a 24.04 VM is available | 24.04 x86_64 only; README, VALIDATION, scripts and dated notes updated |
 | P1 | example config looks loaded but is not | documented in README |
 
+| F8 | lab FreeRADIUS config unreadable: `labs/` created under umask 077 | `root:freerad 0750` |
+| F9 | wired PCAP lost buffered packets when `tcpdump` was killed | `-U --immediate-mode` |
+
+Added to `rsk-lab`: untrusted client certificate and RADIUS-down cases. Both require a log line proving an attempt started; the first run failed on this because hostapd kept the logged-off session, so hostapd is now restarted before each case.
+
 F4 security tests (unit): expected pin, wrong pin, no candidate, comment-only output, several keys, replaced and extended `known_hosts`. Live: a wrong fingerprint with a disposable profile was refused, no key created, enrolled profile unchanged.
 
-F6, F7 and S1 are new since your review and have not been reviewed.
+F6-F9, S1 and the new lab cases are new since your review and have not been reviewed.
 
 ## Gates
 | Gate | Result |
@@ -40,7 +46,7 @@ F6, F7 and S1 are new since your review and have not been reviewed.
 | R1 | PASS with limits |
 | R2 | PASS (24.04 x86_64 only) |
 | R3 | PASS with limits |
-| R4 | NOT_RUN |
+| R4 | PARTIAL: wired PASS, direct EAP-TLS BLOCKED |
 | R5+ | NOT_IMPLEMENTED / NOT_RUN |
 
 Evidence, versions, limits and artifact SHA-256 are in `docs/VALIDATION.md`.
@@ -52,12 +58,12 @@ Evidence, versions, limits and artifact SHA-256 are in `docs/VALIDATION.md`.
 - Unit tests and fmt were run on the candidate; the last `cargo fmt` pass is included in 32dead7.
 
 ## Blockers
-None for R4 preparation. It needs the owner's approval.
+Direct EAP-TLS needs `eapol_test` (Ubuntu package `eapoltest`) on the VM; installing it was not approved.
 
 ## Next proposed changes
 1. Owner changes the initial admin password and removes the initial password file.
 2. Make a missing System32 OpenSSH tool an explicit error (F5).
-3. R4 on the disposable VM.
+3. Decide whether to install `eapoltest` and whether the installer should include it.
 
 ## PROPOSED (nothing implemented)
 - P-2: let `radiusctl deploy` read the sudo password from stdin for unattended runs. Storing it in a file is not proposed for the product.

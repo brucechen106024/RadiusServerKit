@@ -1,6 +1,6 @@
 # Rust Edition v0.2.0-alpha.1 validation
 
-Updated 2026-12-25. Candidate code commit: `32dead7` (branch `rust-migration`). alpha.2 is not declared.
+Updated 2026-12-25. Candidate code commit: `81aedb2` (branch `rust-migration`). alpha.2 is not declared.
 
 ## Scope / decisions
 All self-owned application code in Rust; mature native tools retained. Windows controls the build; Linux x86_64 is compiled over SSH. Native OpenSSH/SFTP adapter. **Since 2026-12-25 the only supported build and deploy platform is Ubuntu 24.04 x86_64** (owner decision); 22.04 is deferred. Nine original functional requirements remain targets.
@@ -14,7 +14,7 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 | R1 Windows | PASS, limits below | `cargo fmt --check`, 10 tests `--locked`, `cargo check -p radiusstudio`, release build; Slint ran `check` against the deploy profile; WebUI rejected bad token/origin/host, unknown action and unconfirmed deploy, returned 409 for a duplicate job and completed `check`; wrong fingerprint refused without creating a key; private key ACL is current user only |
 | R2 Ubuntu 24.04 build | PASS | `build_release.bat --all` exit 0 with `--locked`; binaries on the VM match the manifest hashes |
 | R3 deploy | PASS, limits below | services active and enabled; TCP 443/8000/3306 and UDP 1812/1813 loopback only; FreeRADIUS and nginx config checks pass; certificate verified and login tested through `radiusctl tunnel`; certificate, htpasswd, `clients.conf`, CA unchanged by redeploy |
-| R4 RADIUS / EAPOL / data plane | NOT_RUN | |
+| R4 RADIUS / EAPOL / data plane | PARTIAL | direct RADIUS accept and reject PASS; wired 11 of 11 PASS, twice (pre-auth blocked, EAP-TLS authorized, traffic allowed, logoff revokes, untrusted client certificate rejected, RADIUS down not authorized); direct EAP-TLS BLOCKED, `eapol_test` not installed |
 | R5+ (virtual wireless, SQL, Accounting, CoA, VLAN, physical NAS, ARM64, full PKI UI, reset/purge) | NOT_IMPLEMENTED / NOT_RUN | |
 
 ## Limits
@@ -22,13 +22,14 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 - R3: the final deployment ran the same `install.sh` through a test helper, not `radiusctl deploy`. The reboot test was done with an earlier build of the same installer. Not tested: browser trust of the certificate, clean install from a snapshot, rollback, repair, uninstall. The initial admin password has not been changed or removed.
 - FreeRADIUS also opens ephemeral UDP sockets on all addresses; not examined.
 - The standalone PKI script passed on an earlier build of `rsk-helper`.
+- R4: run on the deployment VM through the installed `manage.sh` with sudo, not through `radiusctl`. One client; the data plane is a private ICMP gate in a network namespace, not a bridge or VLAN. Packet counts from one passing run: Access-Accept 1, Access-Reject 1, ICMP 4 requests and 1 reply (the authorized one). The VM's interfaces, routes, ruleset and namespaces were unchanged afterwards; retained evidence with lab keys was deleted. Timeout/revocation during an authorized session, crash cleanup and `lab-wired-keep` live retention were not tested.
 
 ## SHA-256
     049cc2f11d75ff1ef10651fdac6b0d7a55a75508aa40ef33c569ffc1c2649c19  Cargo.lock
     f9b2c5ca249963a0695fb6dac1b867d7e9da83867b373f4e37dd89d0e1863eb7  radiusctl.exe
     23ed9b7d3eabeffc9ac226523bac2ed1b6d1366d1387d7ee79adf26c6d997699  radiusstudio.exe
-    c72e346ae099801c975b56da6d2bd5b0f89548d96fc8a7a9ba42a37ba21dc41d  rsk-server
-    6ea0e328815b40f632c0fd6f3eefcefa66a8de7d583b7efd1b500399affefd3d  rsk-helper
+    eb3d74af107e90198a33f4517e7f9bf82b790d79a0fc81b3828fab677df7d786  rsk-server
+    3b8d14929962bd652399cb7b44ef2648a79dffd847a0eeceea31e5143ab5887a  rsk-helper
 
 ## Required gates
 R1: cargo fmt/check/test/build on Windows, Slint launch, both local interfaces, key protection.
