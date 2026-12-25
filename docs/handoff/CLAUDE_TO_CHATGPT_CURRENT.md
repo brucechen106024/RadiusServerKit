@@ -52,7 +52,7 @@ F6-F9, S1 and the new lab cases are new since your review and have not been revi
 | M6 | `config/target.json` could be packaged | excluded |
 | F5 | PATH fallback for OpenSSH | missing System32 tool is now an error |
 
-No second review of these fixes was made.
+No second review of these fixes was made. The `2ec08c0` build was redeployed and the installer checks, direct lab and wired lab passed on the VM (details in VALIDATION).
 
 ## Gates
 | Gate | Result |
@@ -75,7 +75,7 @@ Evidence, versions, limits and artifact SHA-256 are in `docs/VALIDATION.md`.
 None. The owner approved installing `eapoltest` on the VM; direct EAP-TLS then passed.
 
 ## Next proposed changes
-1. Redeploy the reviewed candidate and repeat R3 and the direct lab.
+1. `install.sh` sets `previous` to the outgoing release even when that release failed to install, so rollback can target a failed release (seen on the VM after the listener fault test). Proposed: move `previous` only after a successful install.
 2. Decide whether `scripts/install.sh` should install `eapoltest`.
 
 ## PROPOSED (nothing implemented)
