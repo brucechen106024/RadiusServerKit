@@ -102,3 +102,10 @@ Do not represent project as fully complete until all claimed capabilities pass r
 - On the VM: deployed twice, `repair`, `rollback` twice (there and back), each `status` `Health: PASS`; direct 5 of 5, wired 12 of 12; no namespace left; installed binaries match the build; no `.unverified` mark.
 - WebUIs on this build: local `status` action done with `Health: PASS`; server page shows four active services and downloads a report; HTTPS ingress answers 401 without a login.
 - Not run: `uninstall`, a first install on a fresh machine, the web login with the admin password, deployment actions from the local WebUI.
+
+## Fixes from the dispatched review (2026-12-25, `3153e34`)
+- The 17 breaks Codex listed now fail a Rust test; so do the later ones about handler profile roles, SSH modes, report order and extra scripts.
+- Ubuntu 24.04 VM: 108 Rust tests, 11 shell block tests, `test_manage_baseline.sh`, `test_pki.sh` PASS. `node tests/run.js --browser webui` PASS on Windows.
+- Deployed twice, `repair`, `rollback` twice, each `status` `Health: PASS`; `test` (direct and wired labs) exit 0; no namespace left; installed binaries and `scripts/lib` match the build; no `.unverified` mark.
+- Local WebUI `status` done; server page shows four active services; HTTPS ingress answers 401 without a login.
+- Not run: the exposed-listener refusal on the real VM (mocked tests only), `uninstall`, a first install on a fresh machine, web login with the admin password.
