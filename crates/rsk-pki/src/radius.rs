@@ -45,6 +45,34 @@ fn loopback_only(line: &str) -> String {
         _ => line.to_string(),
     }
 }
+/// Adjust the distribution's radiusd.conf. Proxying is switched off: it is not used, and
+/// it opens UDP sockets on every interface. A lab also keeps its runtime files to itself.
+fn server_config(config: &str, runtime: Option<&Path>) -> String {
+    let mut lines: Vec<String> = config
+        .lines()
+        .map(|line| {
+            let key = line.split('=').next().unwrap_or("").trim();
+            match runtime {
+                Some(dir) if ["logdir", "run_dir", "radacctdir"].contains(&key) => {
+                    format!("{key} = {}", dir.display())
+                }
+                _ => line.to_string(),
+            }
+        })
+        .collect();
+    let off = "proxy_requests = no";
+    let mut found = false;
+    for line in &mut lines {
+        if line.split('=').next().unwrap_or("").trim() == "proxy_requests" {
+            *line = off.into();
+            found = true;
+        }
+    }
+    if !found {
+        lines.push(off.into());
+    }
+    lines.join("\n") + "\n"
+}
 pub fn make_radius_config(dest: &Path, pki: &Path, lab_password: Option<&str>) -> Result<String> {
     if let Some(password) = lab_password {
         if password.is_empty() || !password.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -102,25 +130,17 @@ pub fn make_radius_config(dest: &Path, pki: &Path, lab_password: Option<&str>) -
             None => "# No default production password accounts.\n".into(),
         },
     )?;
-    if lab_password.is_some() {
-        let runtime = dest.parent().context("lab root")?.join("runtime");
-        fs::create_dir_all(&runtime)?;
-        rewrite_regular(&dest.join("radiusd.conf"), |s| {
-            s.lines()
-                .map(|line| {
-                    let key = line.split('=').next().unwrap_or("").trim();
-                    if ["logdir", "run_dir", "radacctdir"].contains(&key) {
-                        format!("{key} = {}", runtime.display())
-                    } else {
-                        line.to_string()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-                + "\n"
-        })?;
-        tool("chown", &["freerad:freerad", path_str(&runtime)?])?;
-        set_mode(&runtime, 0o770)?;
+    let runtime = match lab_password {
+        Some(_) => Some(dest.parent().context("lab root")?.join("runtime")),
+        None => None,
+    };
+    rewrite_regular(&dest.join("radiusd.conf"), |s| {
+        server_config(&s, runtime.as_deref())
+    })?;
+    if let Some(runtime) = &runtime {
+        fs::create_dir_all(runtime)?;
+        tool("chown", &["freerad:freerad", path_str(runtime)?])?;
+        set_mode(runtime, 0o770)?;
     }
     tool("chown", &["-R", "root:freerad", path_str(dest)?])?;
     tool("chmod", &["-R", "u=rwX,g=rX,o=", path_str(dest)?])?;
@@ -129,7 +149,8 @@ pub fn make_radius_config(dest: &Path, pki: &Path, lab_password: Option<&str>) -
 
 #[cfg(test)]
 mod tests {
-    use super::loopback_only;
+    use super::{loopback_only, server_config};
+    use std::path::Path;
     #[test]
     fn wildcard_listeners_become_loopback() {
         assert_eq!(
@@ -140,5 +161,26 @@ mod tests {
         assert_eq!(loopback_only("\tipaddr = *").trim(), "ipaddr = 127.0.0.1");
         assert_eq!(loopback_only("#\tipv6addr = ::"), "#\tipv6addr = ::");
         assert_eq!(loopback_only("\tipv6addr = ::1"), "\tipv6addr = ::1");
+    }
+    #[test]
+    fn proxying_is_switched_off_so_no_wildcard_proxy_sockets_open() {
+        let stock = "proxy_requests  = yes\n#proxy_requests = yes\nlogdir = /var/log\n";
+        let server = server_config(stock, None);
+        assert_eq!(
+            server,
+            "proxy_requests = no\n#proxy_requests = yes\nlogdir = /var/log\n"
+        );
+    }
+    #[test]
+    fn a_lab_server_keeps_its_runtime_files_in_the_lab_directory() {
+        let lab = server_config(
+            "logdir = /var/log\nrun_dir = /run\n",
+            Some(Path::new("/lab")),
+        );
+        assert!(lab.starts_with("logdir = /lab\nrun_dir = /lab\n"), "{lab}");
+    }
+    #[test]
+    fn a_configuration_without_the_proxy_setting_gets_it() {
+        assert!(server_config("logdir = /var/log\n", None).contains("\nproxy_requests = no\n"));
     }
 }
