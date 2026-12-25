@@ -22,7 +22,7 @@ refuse_radius(){
  else
   echo "FAIL: unexpected non-loopback RADIUS listener ${seen}; could NOT stop managed RADIUS: stop rsk-radius by hand" >&2
  fi
- echo "Set each ipv6addr listener under $CONF/raddb to ::1, then $1." >&2
+ echo "Under $CONF/raddb set each listener to loopback (ipaddr = 127.0.0.1, ipv6addr = ::1), then $1." >&2
  return "$stopped"
 }
 # A successful restart says nothing about RADIUS itself.

@@ -16,6 +16,8 @@ expect_status 1 restart_checked; says "not listening on 1812"
 forget; listen 127.0.0.1:1812 0.0.0.0:1813
 expect_status 0 radius_exposed
 expect_status 2 restart_checked; says "non-loopback"; says "then run repair"; says "0.0.0.0:1813"; says "stopped and disabled"
+# The exposed listener may be IPv4 or IPv6: name both settings.
+says "ipaddr = 127.0.0.1"; says "ipv6addr = ::1"
 called "systemctl disable --now rsk-radius" || fail "exposed RADIUS left running"
 
 # Saying RADIUS was stopped when it was not would leave it exposed and unnoticed.

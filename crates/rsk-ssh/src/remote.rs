@@ -8,6 +8,8 @@ use std::path::Path;
 pub trait Remote {
     fn exec(&self, args: &[&str], sudo: bool) -> Result<Outcome>;
     fn exec_sudo(&self, args: &[&str], auth: &SudoAuth, remote_timeout: bool) -> Result<Outcome>;
+    /// Like `exec`, for work that takes many minutes.
+    fn exec_slow(&self, args: &[&str]) -> Result<Outcome>;
     fn upload(&self, local: &Path, remote: &str) -> Result<()>;
     fn download(&self, remote: &str, local: &Path) -> Result<()>;
 }
@@ -17,6 +19,9 @@ impl Remote for Ssh {
     }
     fn exec_sudo(&self, args: &[&str], auth: &SudoAuth, remote_timeout: bool) -> Result<Outcome> {
         Ssh::exec_sudo(self, args, auth, remote_timeout)
+    }
+    fn exec_slow(&self, args: &[&str]) -> Result<Outcome> {
+        Ssh::exec_slow(self, args)
     }
     fn upload(&self, local: &Path, remote: &str) -> Result<()> {
         Ssh::upload(self, local, remote)
@@ -32,6 +37,9 @@ impl<T: Remote + ?Sized> Remote for &T {
     }
     fn exec_sudo(&self, args: &[&str], auth: &SudoAuth, remote_timeout: bool) -> Result<Outcome> {
         (**self).exec_sudo(args, auth, remote_timeout)
+    }
+    fn exec_slow(&self, args: &[&str]) -> Result<Outcome> {
+        (**self).exec_slow(args)
     }
     fn upload(&self, local: &Path, remote: &str) -> Result<()> {
         (**self).upload(local, remote)

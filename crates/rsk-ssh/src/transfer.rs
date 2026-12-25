@@ -1,7 +1,7 @@
 //! SFTP transfers and the self-removing remote staging directory.
 use crate::{openssh::openssh, Ssh};
 use anyhow::{anyhow, bail, Result};
-use rsk_core::capture_input;
+use rsk_core::capture_deadline;
 use std::path::Path;
 
 impl Ssh {
@@ -21,8 +21,12 @@ impl Ssh {
         };
         let mut cmd = openssh("sftp")?;
         self.options(&mut cmd, true, true)?;
-        capture_input(cmd.args(["-b", "-"]).arg(self.scp_host()), line.as_bytes())?
-            .ensure("SFTP transfer")?;
+        capture_deadline(
+            cmd.args(["-b", "-"]).arg(self.scp_host()),
+            line.as_bytes(),
+            self.limits.transfer,
+        )?
+        .ensure("SFTP transfer")?;
         Ok(())
     }
     pub fn upload(&self, local: &Path, remote: &str) -> Result<()> {

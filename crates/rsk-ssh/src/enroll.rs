@@ -5,7 +5,7 @@ use crate::{
     Ssh,
 };
 use anyhow::{bail, Result};
-use rsk_core::{capture, remote_command, set_mode, Outcome, Target};
+use rsk_core::{capture_deadline, remote_command, set_mode, Outcome, Target};
 use std::{fs, process::Command};
 
 /// The local programs and the profile store that enrollment uses; replaced in tests.
@@ -15,10 +15,10 @@ trait Tools {
     fn login(&self, cmd: &mut Command) -> Result<bool>;
     fn save(&self, target: &Target, build: bool) -> Result<()>;
 }
-struct System;
+struct System(std::time::Duration);
 impl Tools for System {
     fn run(&self, cmd: &mut Command) -> Result<Outcome> {
-        capture(cmd)
+        capture_deadline(cmd, b"", self.0)
     }
     fn login(&self, cmd: &mut Command) -> Result<bool> {
         Ok(cmd.status()?.success())
@@ -76,7 +76,7 @@ impl Ssh {
     }
     /// Match an out-of-band fingerprint. ssh-keyscan is never accepted merely because it returned a key.
     pub fn enroll(&self, build: bool) -> Result<()> {
-        self.enroll_with(&System, build)
+        self.enroll_with(&System(self.limits.command), build)
     }
     fn enroll_with(&self, tools: &dyn Tools, build: bool) -> Result<()> {
         if self.known().exists() {
@@ -339,6 +339,14 @@ mod tests {
             assert!(!tools.ran().contains(&"login".to_string()));
         }
     }
+    #[test]
+    fn an_enrollment_tool_that_hangs_is_given_up_on() {
+        let mut cmd = rsk_core::testing::shell("ping -n 30 127.0.0.1", "sleep 30");
+        let error = System(std::time::Duration::from_millis(300))
+            .run(&mut cmd)
+            .unwrap_err();
+        assert!(error.to_string().contains("timed out"), "{error}");
+    }
     #[cfg(windows)]
     #[test]
     fn a_private_key_that_cannot_be_protected_is_removed() {
@@ -358,7 +366,7 @@ mod tests {
         // Nothing listens on port 1.
         let mut ssh = ssh(&dir, "127.0.0.1");
         ssh.target.port = 1;
-        let result = ssh.probe_host_key(&System);
+        let result = ssh.probe_host_key(&System(std::time::Duration::from_secs(60)));
         let error = result.expect_err("no host key was read").to_string();
         assert!(error.contains("Could not read the SSH host key"), "{error}");
     }

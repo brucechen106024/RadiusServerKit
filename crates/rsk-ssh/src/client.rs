@@ -1,9 +1,7 @@
 //! One enrolled target: pinned SSH options and remote command execution.
 use crate::{hostkey::pinned, openssh::openssh, sudo_command, sudo_failure};
 use anyhow::{bail, Result};
-use rsk_core::{
-    capture, capture_deadline, remote_command, set_mode, state_dir, Outcome, SudoAuth, Target,
-};
+use rsk_core::{capture_deadline, remote_command, set_mode, state_dir, Outcome, SudoAuth, Target};
 use std::{
     fs,
     path::PathBuf,
@@ -14,9 +12,24 @@ use std::{
 /// How long to wait for a privileged remote command before giving up on it.
 const LOCAL_LIMIT: Duration = Duration::from_secs(1900);
 
+/// How long each kind of remote work may take before it is given up on.
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    pub(crate) command: Duration,
+    pub(crate) transfer: Duration,
+    /// Privileged commands and the remote build.
+    pub(crate) slow: Duration,
+}
+const LIMITS: Limits = Limits {
+    command: Duration::from_secs(300),
+    transfer: Duration::from_secs(600),
+    slow: LOCAL_LIMIT,
+};
+
 pub struct Ssh {
     pub target: Target,
     pub(crate) dir: PathBuf,
+    pub(crate) limits: Limits,
 }
 impl Ssh {
     pub fn new(target: Target) -> Result<Self> {
@@ -24,7 +37,11 @@ impl Ssh {
         let dir = state_dir()?.join("ssh").join(target.id());
         fs::create_dir_all(&dir)?;
         set_mode(&dir, 0o700)?;
-        Ok(Self { target, dir })
+        Ok(Self {
+            target,
+            dir,
+            limits: LIMITS,
+        })
     }
     pub(crate) fn key(&self) -> PathBuf {
         self.dir.join("id_ed25519")
@@ -95,7 +112,11 @@ impl Ssh {
         Ok(())
     }
     pub fn exec(&self, args: &[&str], sudo: bool) -> Result<Outcome> {
-        capture(&mut self.command(args, sudo)?)
+        capture_deadline(&mut self.command(args, sudo)?, b"", self.limits.command)
+    }
+    /// Like `exec`, for work that takes many minutes.
+    pub fn exec_slow(&self, args: &[&str]) -> Result<Outcome> {
+        capture_deadline(&mut self.command(args, false)?, b"", self.limits.slow)
     }
     /// The command `exec` runs.
     pub(crate) fn command(&self, args: &[&str], sudo: bool) -> Result<Command> {
@@ -137,7 +158,7 @@ impl Ssh {
         let mut out = capture_deadline(
             &mut cmd,
             line.as_ref().map_or(&[][..], |l| l.as_slice()),
-            LOCAL_LIMIT,
+            self.limits.slow,
         )?;
         if let Some(password) = password {
             out.stdout = password.redact(&out.stdout);
@@ -207,7 +228,57 @@ pub(crate) mod tests {
                 ..target()
             },
             dir: dir.path().to_path_buf(),
+            limits: LIMITS,
         }
+    }
+    /// A profile pointing at a local server that accepts connections and then says nothing.
+    fn silent() -> (TempDir, Ssh) {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let held: Vec<_> = server.incoming().collect();
+            drop(held);
+        });
+        let dir = TempDir::new().unwrap();
+        let mut ssh = ssh(&dir, "127.0.0.1");
+        ssh.target.port = port;
+        let (line, fingerprint) = crate::hostkey::tests::key(dir.path(), "id_ed25519");
+        fs::write(ssh.known(), &line).unwrap();
+        ssh.target.fingerprint = fingerprint;
+        (dir, ssh)
+    }
+    fn gives_up<T: std::fmt::Debug>(work: impl FnOnce() -> Result<T>) -> Duration {
+        let start = std::time::Instant::now();
+        let error = work().expect_err("nothing answered").to_string();
+        assert!(error.contains("timed out"), "{error}");
+        start.elapsed()
+    }
+    #[test]
+    fn a_remote_command_that_hangs_is_given_up_on() {
+        let (_dir, mut ssh) = silent();
+        ssh.limits.command = Duration::from_millis(500);
+        assert!(gives_up(|| ssh.exec(&["id"], false)) < Duration::from_secs(8));
+    }
+    #[test]
+    fn a_transfer_that_hangs_is_given_up_on() {
+        let (dir, mut ssh) = silent();
+        ssh.limits.transfer = Duration::from_millis(500);
+        let file = dir.path().join("file");
+        fs::write(&file, "x").unwrap();
+        let remote = "/tmp/rsk-stage.abcd1234/file";
+        assert!(gives_up(|| ssh.upload(&file, remote)) < Duration::from_secs(8));
+        assert!(gives_up(|| ssh.download(remote, &file)) < Duration::from_secs(8));
+    }
+    #[test]
+    fn a_long_build_is_not_cut_off_by_the_command_limit() {
+        let (_dir, mut ssh) = silent();
+        ssh.limits.command = Duration::from_millis(100);
+        ssh.limits.slow = Duration::from_secs(3);
+        let waited = gives_up(|| ssh.exec_slow(&["true"]));
+        assert!(
+            waited >= Duration::from_secs(3) && waited < Duration::from_secs(10),
+            "{waited:?}"
+        );
     }
     fn arguments(ssh: &Ssh, copy: bool, batch: bool) -> Vec<String> {
         let mut cmd = Command::new("ssh");

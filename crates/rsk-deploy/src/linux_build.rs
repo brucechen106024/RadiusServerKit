@@ -29,7 +29,7 @@ pub(crate) fn build_on<R: Remote>(
     send_verified(&stage, &archive)?;
     // Entire shell program is fixed; stage path is passed as a quoted argument by Ssh.
     let script = r#"set -eu; cd "$1"; export PATH="$HOME/.cargo/bin:$PATH"; export CARGO_TARGET_DIR="$1/target"; command -v cargo >/dev/null || { echo 'BLOCKED: install Rust on the dedicated build host' >&2; exit 2; }; . /etc/os-release; [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] || { echo 'Use Ubuntu 24.04 build baseline' >&2; exit 2; }; [ "$(uname -m)" = x86_64 ] || exit 2; cargo build --locked --release -p rsk-server -p rsk-helper; uname -m"#;
-    let result = ssh.exec(&["sh", "-c", script, "sh", stage.path()], false)?;
+    let result = ssh.exec_slow(&["sh", "-c", script, "sh", stage.path()])?;
     if result.exit_code != 0 {
         return Ok(result);
     }
@@ -176,7 +176,7 @@ mod tests {
         assert!(remote
             .calls()
             .iter()
-            .any(|c| c.starts_with("sh -c") && c.contains(build)));
+            .any(|c| c.starts_with("slow sh -c") && c.contains(build)));
         assert_eq!(fs::read(out.join("x86_64/rsk-server")).unwrap(), b"server");
         assert!(out.join("x86_64/manifest.json").is_file());
         assert_eq!(

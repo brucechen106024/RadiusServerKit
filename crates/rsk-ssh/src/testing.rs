@@ -73,6 +73,11 @@ impl Remote for FakeRemote {
             .push(format!("sudo {timeout}{command}"));
         self.answer(&command)
     }
+    fn exec_slow(&self, args: &[&str]) -> Result<Outcome> {
+        let command = args.join(" ");
+        self.calls.borrow_mut().push(format!("slow {command}"));
+        self.answer(&command)
+    }
     fn upload(&self, local: &Path, remote: &str) -> Result<()> {
         self.calls.borrow_mut().push(format!("upload {remote}"));
         self.files
