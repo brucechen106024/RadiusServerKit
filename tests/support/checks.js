@@ -39,6 +39,8 @@ function fileCheck(block, linux) {
     return {check:[block, "bash", ["tests/shell/run.sh", name], linux ? "" : "needs Linux"]};
 }
 
+const launchers = linux => ["launchers", process.execPath, ["tests/test_launchers.js"], linux ? "needs Windows" : ""];
+
 /** {checks:[[name, command, args, why it does not run]]} or {error}. */
 function plan(argv, {linux, hasLinuxTarget}) {
     const unknown = argv.filter(arg => arg.startsWith("-") && arg !== "--browser");
@@ -57,6 +59,7 @@ function plan(argv, {linux, hasLinuxTarget}) {
         for (const block of blocks) {
             // The browser test is optional: without --browser it was not asked for.
             if (block === "webui") { checks.push(...webui.filter(check => !check[3])); continue; }
+            if (block === "launchers") { checks.push(launchers(linux)); continue; }
             const {check, error} = /^(webui|shell)::/.test(block) ? fileCheck(block, linux) : crateCheck(block, linux);
             if (error) return {error};
             checks.push(check);
@@ -71,6 +74,7 @@ function plan(argv, {linux, hasLinuxTarget}) {
             linux ? "covered by rust" : hasLinuxTarget ? "" : "rustup target add " + linuxTarget],
         ["runner", node, ["tests/test_runner.js"], ""],
         ...webui,
+        launchers(linux),
         ["shell", "bash", ["tests/shell/run.sh"], needsLinux],
         ["manage-dispatch", "bash", ["tests/test_manage_dispatch.sh"], needsLinux],
         ["helper-build", "cargo", ["build", "--locked", "-p", "rsk-helper", "--target-dir", "target"], needsLinux],

@@ -9,7 +9,7 @@ const command = result => result.checks.map(check => [check[1], ...check[2]].joi
 const units = ["webui::common", "webui::controller", "webui::main", "webui::policy", "webui::server"];
 
 // No block: everything that can run here.
-assert.deepEqual(names(plan([], windows)), ["format", "rust", "linux-typecheck", "runner", ...units, "ui-dom"]);
+assert.deepEqual(names(plan([], windows)), ["format", "rust", "linux-typecheck", "runner", ...units, "ui-dom", "launchers"]);
 assert.ok(names(plan(["--browser"], windows)).includes("ui-browser"));
 
 // One module of one crate runs only its own tests.
@@ -109,3 +109,8 @@ const long = spawnSync(process.execPath, ["-e", 'process.stdout.write("x".repeat
 assert.equal(long.status, 0, String(long.error));
 assert.equal(long.stdout.length, 8 << 20);
 console.log("PASS: long output is read whole");
+
+// The Windows launchers are one block; cmd exists only there.
+assert.deepEqual(command(plan(["launchers"], windows)), [process.execPath + " tests/test_launchers.js"]);
+assert.equal(plan(["launchers"], {linux:true, hasLinuxTarget:true}).checks[0][3], "needs Windows");
+console.log("PASS: the launchers are a block");
