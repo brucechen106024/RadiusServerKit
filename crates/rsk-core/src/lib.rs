@@ -10,6 +10,11 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod process;
+mod sudo;
+pub use process::capture_deadline;
+pub use sudo::{SudoAuth, SudoPassword};
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Target {
