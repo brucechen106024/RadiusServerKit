@@ -34,6 +34,19 @@ fn certificate_rejected(supplicant_log: &str, radius_log: &str) -> bool {
 fn stayed_denied(authenticator_alive: bool, authorized: bool) -> bool {
     authenticator_alive && !authorized
 }
+/// Packets the capture must contain before a wired run counts as evidence.
+fn missing_packets(decoded: &str) -> Vec<&'static str> {
+    [
+        "EAPOL",
+        "Access-Accept",
+        "Access-Reject",
+        "ICMP echo request",
+        "ICMP echo reply",
+    ]
+    .into_iter()
+    .filter(|packet| !decoded.contains(packet))
+    .collect()
+}
 fn ns(net: &str, args: &[&str]) -> Command {
     let mut c = Command::new("ip");
     c.args(["netns", "exec", net]).args(args);
@@ -455,6 +468,21 @@ impl Lab {
         );
         follow()?;
         self.case("radius_down_data_plane", !ping(), "Private ICMP blocked");
+        // Stop tcpdump (the second child) with SIGINT so that it flushes, then read what it saw.
+        if let Some(tcpdump) = self.children.get_mut(1) {
+            capture(Command::new("kill").args(["-INT", &tcpdump.id().to_string()]))?
+                .ensure("stop capture")?;
+            tcpdump.wait()?;
+        }
+        let decoded = capture(Command::new("tcpdump").args(["-nr", strp(&pcap)?]))
+            .map(|x| x.stdout)
+            .unwrap_or_default();
+        let missing = missing_packets(&decoded);
+        self.case(
+            "packet_evidence",
+            missing.is_empty(),
+            &format!("Capture lacks: [{}]", missing.join(", ")),
+        );
         Ok(())
     }
     /// Replace hostapd (the newest child) so that no earlier session state is reused.
@@ -599,6 +627,16 @@ mod verdict_tests {
         assert!(!certificate_rejected("", UNKNOWN_CA));
     }
 
+    #[test]
+    fn an_incomplete_capture_is_not_evidence() {
+        let full = "EAPOL start\nRADIUS, Access-Accept (2)\nRADIUS, Access-Reject (3)\nICMP echo request\nICMP echo reply";
+        assert!(missing_packets(full).is_empty());
+        assert_eq!(missing_packets("").len(), 5);
+        assert_eq!(
+            missing_packets(&full.replace("Access-Reject", "")),
+            ["Access-Reject"]
+        );
+    }
     #[test]
     fn a_dead_authenticator_proves_nothing() {
         assert!(stayed_denied(true, false));
