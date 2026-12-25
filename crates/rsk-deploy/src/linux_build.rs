@@ -29,7 +29,10 @@ pub(crate) fn build_on<R: Remote>(
     send_verified(&stage, &archive)?;
     // Entire shell program is fixed; stage path is passed as a quoted argument by Ssh.
     let script = r#"set -eu; cd "$1"; export PATH="$HOME/.cargo/bin:$PATH"; export CARGO_TARGET_DIR="$1/target"; command -v cargo >/dev/null || { echo 'BLOCKED: install Rust on the dedicated build host' >&2; exit 2; }; . /etc/os-release; [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] || { echo 'Use Ubuntu 24.04 build baseline' >&2; exit 2; }; [ "$(uname -m)" = x86_64 ] || exit 2; cargo build --locked --release -p rsk-server -p rsk-helper; uname -m"#;
-    let result = ssh.exec_slow(&["sh", "-c", script, "sh", stage.path()])?;
+    // Ended on the build host before the local limit, so it never runs on without its stage.
+    let limit = ["timeout", "--kill-after=60", "1800"];
+    let build = ["sh", "-c", script, "sh", stage.path()];
+    let result = ssh.exec_slow(&[&limit[..], &build[..]].concat())?;
     if result.exit_code != 0 {
         return Ok(result);
     }
@@ -154,7 +157,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         fixture(dir.path()).unwrap();
         let remote = FakeRemote::new();
-        remote.reply("sh -c", 0, "x86_64\n");
+        remote.reply("timeout --kill-after=60 1800 sh -c", 0, "x86_64\n");
         let lock = fs::read(dir.path().join("Cargo.lock")).unwrap();
         for (path, content) in [
             ("target/release/rsk-server", b"server".to_vec()),
@@ -173,10 +176,10 @@ mod tests {
         let result = build_on(|| Ok(&remote), dir.path(), &out).unwrap();
         assert_eq!(result.exit_code, 0);
         let build = "cargo build --locked --release -p rsk-server -p rsk-helper;";
-        assert!(remote
-            .calls()
-            .iter()
-            .any(|c| c.starts_with("slow sh -c") && c.contains(build)));
+        assert!(remote.calls().iter().any(
+            |c| // The build host ends it before the local limit does, so that it never outlives its stage.
+            c.starts_with("slow timeout --kill-after=60 1800 sh -c") && c.contains(build)
+        ));
         assert_eq!(fs::read(out.join("x86_64/rsk-server")).unwrap(), b"server");
         assert!(out.join("x86_64/manifest.json").is_file());
         assert_eq!(
@@ -188,7 +191,7 @@ mod tests {
     fn a_failed_build_downloads_nothing() {
         let (dir, _) = build_host();
         let remote = FakeRemote::new();
-        remote.reply("sh -c", 101, "");
+        remote.reply("timeout --kill-after=60 1800 sh -c", 101, "");
         let out = dir.path().join("out");
         assert_eq!(
             build_on(|| Ok(&remote), dir.path(), &out)

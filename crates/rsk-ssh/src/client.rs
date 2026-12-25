@@ -19,11 +19,14 @@ pub(crate) struct Limits {
     pub(crate) transfer: Duration,
     /// Privileged commands and the remote build.
     pub(crate) slow: Duration,
+    /// Local tools that run before a connection, such as the pin check.
+    pub(crate) local: Duration,
 }
 const LIMITS: Limits = Limits {
     command: Duration::from_secs(300),
     transfer: Duration::from_secs(600),
     slow: LOCAL_LIMIT,
+    local: Duration::from_secs(60),
 };
 
 pub struct Ssh {
@@ -66,7 +69,7 @@ impl Ssh {
         if !self.known().is_file() || !self.key().is_file() {
             bail!("Target not enrolled")
         }
-        if !pinned(&self.known(), &self.target.fingerprint)? {
+        if !pinned(&self.known(), &self.target.fingerprint, self.limits.local)? {
             bail!("Pinned host key file changed");
         }
         let config = self.config();
@@ -260,6 +263,21 @@ pub(crate) mod tests {
         assert!(gives_up(|| ssh.exec(&["id"], false)) < Duration::from_secs(8));
     }
     #[test]
+    fn a_hung_pin_check_is_given_up_on() {
+        let (_dir, mut ssh) = silent();
+        // No tool can finish in no time.
+        ssh.limits.local = Duration::ZERO;
+        gives_up(|| ssh.exec(&["id"], false));
+    }
+    #[test]
+    fn enrollment_gives_up_on_a_server_that_says_nothing() {
+        let (_dir, mut ssh) = silent();
+        // Without a pin, enrollment scans first: nothing is logged in to or saved.
+        fs::remove_file(ssh.known()).unwrap();
+        ssh.limits.command = Duration::from_millis(300);
+        assert!(gives_up(|| ssh.enroll(false)) < Duration::from_secs(4));
+    }
+    #[test]
     fn a_transfer_that_hangs_is_given_up_on() {
         let (dir, mut ssh) = silent();
         ssh.limits.transfer = Duration::from_millis(500);
@@ -274,7 +292,8 @@ pub(crate) mod tests {
         let (_dir, mut ssh) = silent();
         ssh.limits.command = Duration::from_millis(100);
         ssh.limits.slow = Duration::from_secs(3);
-        let waited = gives_up(|| ssh.exec_slow(&["true"]));
+        let remote: &dyn crate::Remote = &ssh;
+        let waited = gives_up(|| remote.exec_slow(&["true"]));
         assert!(
             waited >= Duration::from_secs(3) && waited < Duration::from_secs(10),
             "{waited:?}"

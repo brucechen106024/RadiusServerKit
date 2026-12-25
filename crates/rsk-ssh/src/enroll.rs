@@ -6,6 +6,8 @@ use crate::{
 };
 use anyhow::{bail, Result};
 use rsk_core::{capture_deadline, remote_command, set_mode, Outcome, Target};
+#[cfg(windows)]
+use std::path::Path;
 use std::{fs, process::Command};
 
 /// The local programs and the profile store that enrollment uses; replaced in tests.
@@ -80,7 +82,7 @@ impl Ssh {
     }
     fn enroll_with(&self, tools: &dyn Tools, build: bool) -> Result<()> {
         if self.known().exists() {
-            if !pinned(&self.known(), &self.target.fingerprint)? {
+            if !pinned(&self.known(), &self.target.fingerprint, self.limits.local)? {
                 bail!("Existing pin differs; review and remove old profile manually");
             }
         } else {
@@ -100,7 +102,8 @@ impl Ssh {
             {
                 candidates = self.probe_host_key(tools)?;
             }
-            fs::write(self.known(), matching_keys(&candidates, &self.target)?)?;
+            let keys = matching_keys(&candidates, &self.target, self.limits.local)?;
+            fs::write(self.known(), keys)?;
         }
         if !self.key().exists() {
             tools
@@ -113,22 +116,10 @@ impl Ssh {
                 .ensure("generate key")?;
             set_mode(&self.key(), 0o600)?;
             #[cfg(windows)]
-            {
-                let who = tools
-                    .run(&mut Command::new("whoami"))?
-                    .ensure("Windows account")?
-                    .stdout
-                    .trim()
-                    .to_string();
-                let out = tools.run(Command::new("icacls").arg(self.key()).args([
-                    "/inheritance:r",
-                    "/grant:r",
-                    &format!("{who}:F"),
-                ]))?;
-                if out.exit_code != 0 {
-                    fs::remove_file(self.key())?;
-                    bail!("Could not protect private key ACL");
-                }
+            if let Err(error) = protect(tools, &self.key()) {
+                // Left behind, a later enrollment would take it for a protected key.
+                fs::remove_file(self.key())?;
+                return Err(error);
             }
         }
         let public = fs::read_to_string(self.key().with_extension("pub"))?;
@@ -154,6 +145,28 @@ impl Ssh {
     }
 }
 
+/// Restricts the private key to the current Windows account.
+#[cfg(windows)]
+fn protect(tools: &dyn Tools, key: &Path) -> Result<()> {
+    let who = tools
+        .run(&mut Command::new("whoami"))?
+        .ensure("Windows account")?
+        .stdout
+        .trim()
+        .to_string();
+    let grant = format!("{who}:F");
+    let out =
+        tools.run(
+            Command::new("icacls")
+                .arg(key)
+                .args(["/inheritance:r", "/grant:r", &grant]),
+        )?;
+    if out.exit_code != 0 {
+        bail!("Could not protect private key ACL");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +184,8 @@ mod tests {
         probed: String,
         /// Commands whose description contains this fail.
         failing: Option<&'static str>,
+        /// This one does not finish at all, as when it runs past its deadline.
+        hanging: Option<&'static str>,
         public_key: Option<&'static str>,
     }
     impl Fake {
@@ -207,6 +222,9 @@ mod tests {
     impl Tools for Fake {
         fn run(&self, cmd: &mut Command) -> Result<Outcome> {
             let (what, args) = self.record(cmd);
+            if self.hanging == Some(what.as_str()) {
+                bail!("Operation timed out; remote state unknown");
+            }
             let mut stdout = String::new();
             match what.as_str() {
                 "scan" => stdout = self.scanned.clone(),
@@ -337,6 +355,32 @@ mod tests {
             };
             assert!(ssh.enroll_with(&tools, false).is_err(), "{public:?}");
             assert!(!tools.ran().contains(&"login".to_string()));
+        }
+    }
+    #[test]
+    fn the_pin_check_of_a_scanned_key_is_given_up_on() {
+        let (_dir, mut ssh, line) = profile();
+        ssh.limits.local = std::time::Duration::ZERO;
+        let tools = Fake {
+            scanned: line,
+            ..Fake::default()
+        };
+        let error = ssh.enroll_with(&tools, false).unwrap_err();
+        assert!(error.to_string().contains("timed out"), "{error}");
+        assert!(!ssh.known().exists());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_private_key_whose_protection_hangs_is_removed() {
+        for tool in ["whoami", "icacls"] {
+            let (_dir, ssh, line) = profile();
+            let tools = Fake {
+                scanned: line,
+                hanging: Some(tool),
+                ..Fake::default()
+            };
+            assert!(ssh.enroll_with(&tools, false).is_err(), "{tool}");
+            assert!(!ssh.key().exists(), "{tool}");
         }
     }
     #[test]
