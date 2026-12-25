@@ -6,7 +6,7 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use rsk_core::{load_profile, load_target, random_hex, Operation, SudoAuth};
+use rsk_core::{load_profile, random_hex, verify_target_snapshot, Operation, SudoAuth, Target};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -27,6 +27,8 @@ struct Request {
     confirm: bool,
     #[serde(default)]
     sudo_password: Option<String>,
+    #[serde(default)]
+    reviewed_target: Option<Target>,
 }
 fn same_host(h: &HeaderMap, app: &App) -> bool {
     h.get("host").and_then(|v| v.to_str().ok()) == Some(app.host.as_str())
@@ -42,8 +44,8 @@ async fn index(State(app): State<App>, headers: HeaderMap) -> Response {
     if !same_host(&headers, &app) {
         return err(StatusCode::FORBIDDEN, "Invalid host");
     }
-    let target = load_target().ok();
-    let info = serde_json::to_string(&target)
+    let profiles = json!({"deploy":load_profile(false).ok(),"build":load_profile(true).ok()});
+    let info = serde_json::to_string(&profiles)
         .unwrap_or_else(|_| "null".into())
         .replace('<', "\\u003c");
     Html(
@@ -91,8 +93,19 @@ async fn start_job(
         Ok(a) => a,
         Err(_) => return err(StatusCode::BAD_REQUEST, "Invalid sudo password"),
     };
+    let Some(reviewed) = req.reviewed_target.as_ref() else {
+        return err(StatusCode::BAD_REQUEST, "Review the selected target first");
+    };
     let target = match load_profile(op == Operation::BuildLinux) {
-        Ok(t) => t,
+        Ok(t) => match verify_target_snapshot(reviewed, t) {
+            Ok(verified) => verified,
+            Err(_) => {
+                return err(
+                    StatusCode::CONFLICT,
+                    "Target changed; refresh and review it",
+                )
+            }
+        },
         Err(_) => return err(StatusCode::BAD_REQUEST, "Run connect in CMD first"),
     };
     {
@@ -190,6 +203,14 @@ mod tests {
         assert_eq!(status, 400);
         assert!(response.contains("Confirmation required") && !response.contains("SECRETMARK"));
     }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn missing_target_snapshot_is_rejected_before_connecting() {
+        let (status, response) =
+            post("good", r#"{"action":"status","confirm":false}"#.into()).await;
+        assert_eq!(status, 400);
+        assert!(response.contains("Review the selected target first"));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn oversized_body_is_rejected() {
         let body = format!(

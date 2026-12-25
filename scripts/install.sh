@@ -6,6 +6,7 @@ SRC="$(realpath "${1:?release directory required}")"
 . /etc/os-release
 [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]] || { echo "BLOCKED: unsupported Ubuntu $ID $VERSION_ID"; exit 2; }
 [[ "$(uname -m)" == x86_64 ]] || { echo "BLOCKED: only x86_64 is supported"; exit 2; }
+[[ -f "$SRC/manifest.json" && -f "$SRC/Cargo.lock" ]] || { echo "BLOCKED: release manifest or lockfile missing; rebuild" >&2; exit 2; }
 VER="$(cat "$SRC/VERSION")"
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]] || exit 2
 BASE=/opt/radiusserverkit; CONF=/etc/radiusserverkit; DATA=/var/lib/radiusserverkit
@@ -42,7 +43,7 @@ chown freerad:freerad /run/freeradius
 # Install immutable release under version plus timestamp; preserve prior release.
 release="$BASE/releases/$VER-$(date +%Y%m%d%H%M%S)-$$"
 mkdir -p "$release"
-cp -a "$SRC/VERSION" "$SRC/bin" "$SRC/scripts" "$release/"
+cp -a "$SRC/VERSION" "$SRC/bin" "$SRC/scripts" "$SRC/manifest.json" "$SRC/Cargo.lock" "$release/"
 chmod 755 "$release/bin/rsk-server" "$release/bin/rsk-helper"
 chown -R root:root "$release"
 chmod -R go-w "$release"

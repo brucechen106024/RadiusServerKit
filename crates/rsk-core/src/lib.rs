@@ -120,6 +120,16 @@ pub fn load_profile(build: bool) -> Result<Target> {
     t.validate()?;
     Ok(t)
 }
+/// Bind the operation to the target actually shown to the operator.
+pub fn verify_target_snapshot(reviewed: &Target, current: Target) -> Result<Target> {
+    reviewed.validate()?;
+    current.validate()?;
+    if reviewed != &current {
+        bail!("Target profile changed; review the current target before running");
+    }
+    Ok(current)
+}
+
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut f = fs::File::open(path)?;
     let mut h = Sha256::new();
@@ -341,5 +351,36 @@ mod tests {
     #[test]
     fn blocked_is_not_pass() {
         assert_eq!(aggregate(&[]), Status::Blocked);
+    }
+}
+
+#[cfg(test)]
+mod target_snapshot_tests {
+    use super::*;
+
+    fn target(host: &str, key: char) -> Target {
+        Target {
+            host: host.into(),
+            username: "lab".into(),
+            port: 22,
+            fingerprint: format!("SHA256:{}", key.to_string().repeat(43)),
+        }
+    }
+
+    #[test]
+    fn rejects_changed_host_or_pin() {
+        let reviewed = target("192.0.2.1", 'A');
+        assert!(verify_target_snapshot(&reviewed, target("192.0.2.2", 'A')).is_err());
+        assert!(verify_target_snapshot(&reviewed, target("192.0.2.1", 'B')).is_err());
+        let mut changed_user = reviewed.clone();
+        changed_user.username = "other".into();
+        assert!(verify_target_snapshot(&reviewed, changed_user).is_err());
+        let mut changed_port = reviewed.clone();
+        changed_port.port = 2222;
+        assert!(verify_target_snapshot(&reviewed, changed_port).is_err());
+        assert_eq!(
+            verify_target_snapshot(&reviewed, reviewed.clone()).unwrap(),
+            reviewed
+        );
     }
 }

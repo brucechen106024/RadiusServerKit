@@ -56,11 +56,11 @@ To rebuild both Windows and Linux after enrollment:
 
     build_release.bat --all
 
-Linux output: bin/linux/x86_64, rsk-server and rsk-helper plus Cargo.lock and manifest.json.
+Linux output: bin/linux/x86_64, rsk-server and rsk-helper plus Cargo.lock and manifest.json (schema 2). Build requires the committed Cargo.lock; manifest records hashes of the source snapshot, installer scripts and Linux artifacts. Rebuild after changes to those inputs; pre-schema-2 outputs must be rebuilt. Use `radius.bat verify-release` for offline checks before product packaging. This is consistency checking, not digital signing or Windows executable attestation.
 
 ## UI
-- open_studio.bat: native Slint desktop GUI using same Rust action core.
-- open_webui.bat: Axum Windows loopback HTTP localhost UI, operation jobs and output. Enrollment remains CLI.
+- open_studio.bat: native Slint desktop GUI using same Rust action core. Select an action, click Review target, then confirm/run; re-review after changing the target.
+- open_webui.bat: Axum Windows loopback HTTP localhost UI, operation jobs and output. The displayed build/deploy profile is bound to each request; refresh targets after re-enrollment. Enrollment remains CLI.
 - radius.bat tunnel: authenticated SSH tunnel from local 8443 to remote loopback HTTPS 443. Verify and trust server TLS certificate independently, then visit https://localhost:8443. Obtain initial admin password via authorized Ubuntu console command `sudo cat /etc/radiusserverkit/admin-initial-password`; set new password with `sudo htpasswd /etc/radiusserverkit/web.htpasswd admin`, remove initial password file. Do not skip certificate validation.
 - Ubuntu UI is read-only in this alpha, reporting services, capabilities, JSON reports; privileged operations via Windows SSH.
 
@@ -71,7 +71,11 @@ Linux output: bin/linux/x86_64, rsk-server and rsk-helper plus Cargo.lock and ma
     radius.bat lab-wired --confirm --interactive
     radius.bat lab-wired-keep --confirm --interactive
     radius.bat report
+    test.bat --confirm --interactive
     accept_remote.bat
+    accept_remote.bat --full
+
+The baseline suite includes direct and wired tests only. Wireless is separately BLOCKED until implemented; --full includes that gate and returns nonzero on failure/BLOCKED. Status returns nonzero if any managed service is not active or the current version is missing.
 
 The private test CA and virtual namespaces are separate from the production listener. Lab wired test uses one authenticator, one supplicant, real EAPOL plus private ICMP gate (not a continuous bridge/VLAN controller). Default cleanup kills its own child processes and removes its own namespaces. Keep mode retains private evidence only; live interactive lab retention, crash cleanup, wireless, VLAN, accounting/CoA not implemented; wireless explicitly BLOCKED. Root-only PCAP can contain sensitive material; no public PCAP download in alpha. No alteration of physical NIC or existing SSH management route.
 
@@ -87,4 +91,4 @@ An existing `raddb` is preserved on update. Installs made before 2026-12-25 may 
 Install/update versioned releases, preserve configuration. Nginx and RADIUS bind loopback; managed application should not be exposed directly. MariaDB installed but not yet used for RADIUS SQL auth. Update uploads whole release, not binary delta. Rollback app pointer only; not a transactional package/schema rollback. Uninstall removes owned service units but preserves application/data/packages. Reset and orphan cleanup intentionally blocked. Production physical NAS enrollment and full management unavailable.
  
 ## Packaging
-package_source.bat creates source ZIP without local state or binaries. package_product.bat requires compiled Windows/Ubuntu files and manifest. Product archive may only be distributed once compile, security and real integration gates pass. Python alpha.1 remains a reference in the prior separate artifact.
+package_source.bat creates source ZIP without local state or binaries; the optional public example is included only when present. package_product.bat requires Windows binaries and verifies the Linux manifest before packaging. The installer retains the manifest and Cargo.lock in the new release. Product archive may only be distributed once compile, security and real integration gates pass. Python alpha.1 remains a reference in the prior separate artifact.

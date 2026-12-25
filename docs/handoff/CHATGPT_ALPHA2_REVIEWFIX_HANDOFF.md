@@ -1,0 +1,26 @@
+# RadiusServerKit — Alpha.2 review-fix candidate (not a release)
+Date 2026-12-25 Asia/Taipei.
+Base: exact owner-uploaded RadiusServerKitv0.2.0-alpha.1.zip
+SHA-256: 88f7831ee6988d09d56e4f2db57bc6e809be7ebe804db6126f70b5bffe13e774
+Archive's recorded binary/script candidate 57d4f68, packaging 6790291; no independent commit verification.
+Keep version 0.2.0-alpha.1 until approved release. Existing VALIDATION.md is historical evidence, not evidence for these new changes.
+
+## Changes
+- Shared target snapshot check (host/port/user/fingerprint), local WebUI separate Build/Deploy display and request snapshot; stale profile rejected before connection. Slint review target before Run, action changes and run reset consent; all use existing run_operation.
+- Release build now requires Cargo.lock. Linux build copies and hashes a source snapshot including installer scripts. Records schema-2 manifest with actual archive SHA-256, file map, target arch and binary/lock hashes. Manifest published last. Deployment verifies source when a source checkout is present, and hashes of binaries/lock/scripts/version even in a product-only archive. Installer stores manifest and lockfile with release. Offline radiusctl verify-release, product packaging calls it. Existing schema-1 Linux artifacts intentionally rejected: rebuild first. This is consistency checking not signing or Windows executable build attestation.
+- Packaging no longer requires absent optional config/tools directories; includes public targets.example.json only if present. Product includes explicit artifacts, no local credentials; writes pending archive before final rename. Excludes known credential/key/capture filenames, not a comprehensive secret scanner. Source & product BAT must be run on actual Windows CMD to validate.
+- Status returns nonzero when a managed service is inactive or current VERSION missing, not a full protocol health probe. Baseline test direct+wired; explicit lab-wireless remains BLOCKED, accept_remote.bat --full includes wireless.
+- No crate or dependency changes, no version bump, no VM operations, no changes to sudo password/authentication policy. Multi-client, PKI/AAA/CoA/VLAN and full cleanup remain deferred.
+
+## Tests and limitations
+Actual offline checks: bash -n scripts/tests; bash tests/test_manage_baseline.sh (mocked status, failure, direct+wired, explicit wireless refusal); node tests/test_local_target.js (mock DOM/HTTP target selection, consent reset, exact submitted profile, stale-target rejection UI); git diff --check; apply patch cleanly against the original ZIP and compare the result to new full source. Rust new unit tests added (target equality, missing snapshot, source/script/lock and artifact mismatch) but NOT RUN: no rustc/cargo/rustfmt in the review execution environment. Slint callbacks follow documented ComboBox selected(string) API (https://docs.slint.dev/latest/docs/slint/reference/std-widgets/basic-widgets/combobox/); compile/runtime still requires actual toolchain.
+Windows CMD BAT, Rust/Slint builds, actual SSH, FreeRADIUS tests and new manifest install are BLOCKED in this environment, not PASS. Existing install stub tests need to include manifest.json and Cargo.lock in their staged fixture. Source manifest does not prove Windows binaries were built from the same source; rebuild both via --all for this candidate. Do not assert production-ready.
+
+## Claude integration (Windows repo, not the old export)
+1. Verify current clean source/commits and compare to snapshot. Review scope. Save work. If source has changed, integrate the specific diff safely; never overwrite from ZIP or force apply. Run git apply --check <patch> then git apply <patch> only if compatible. Full ZIP is for clean comparison/reproduction, not replacing local Git work.
+2. cargo fmt --all; cargo fmt --all -- --check; verify.bat. Also run tests/test_manage_baseline.sh in Git Bash/Linux and node tests/test_local_target.js if Node is available. No dependency or new framework needed.
+3. build_release.bat --all, radius.bat verify-release, package_source.bat, package_product.bat. Check source re-extract/repackage, old manifest refusal, mutated script/artifact/lock rejection. No passwords in evidence.
+4. Studio: review build profile vs deploy profile, change selected operation invalidates consent, change a profile after review before run must fail; verify with safe mock/disposable targets. WebUI: switch roles, stale profile returns 409; refresh then explicitly confirm. Test actual new GUI password fields only on owner-authorized VM; avoid changing credentials without consent.
+5. Approved deploy only after user confirms target and VM access/snapshot as previously agreed. Validate current release manifest, healthy status plus existing RADIUS direct 5/5 and wired 12/12. Do not treat --full wireless as passed. Report failures or blocks, and reconcile VALIDATION.md + handoff to actual candidate commit. No automatic release, tag or push. Do not spend another round on unrelated architecture: once these scoped fixes pass, continue R5-A.
+
+Review notes: artifact publication invalidates old manifest before writing files; this is fail-closed not a multi-process atomic transaction. Full source version identity is based on file map, not a claim about Git history. No new async job framework.

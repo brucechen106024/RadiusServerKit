@@ -3,11 +3,11 @@ setlocal
 cd /d "%~dp0"
 call "%~dp0bootstrap.bat"
 if errorlevel 1 exit /b %errorlevel%
-if exist Cargo.lock (
-    cargo build --locked --release -p radiusctl -p radiusstudio
-) else (
-    cargo build --release -p radiusctl -p radiusstudio
+if not exist Cargo.lock (
+    echo BLOCKED: Cargo.lock missing. Restore the committed lockfile.
+    exit /b 2
 )
+cargo build --locked --release -p radiusctl -p radiusstudio
 if errorlevel 1 exit /b %errorlevel%
 if not exist bin\windows mkdir bin\windows
 copy /y target\release\radiusctl.exe bin\windows\radiusctl.exe >nul

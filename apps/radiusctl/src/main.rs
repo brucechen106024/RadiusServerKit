@@ -13,7 +13,7 @@ use std::{
 #[command(version, about = "RadiusServerKit Rust deployment controller")]
 struct Cli {
     #[arg(
-        help = "connect, check, build-linux, deploy, update, status, test, lab-preflight, lab-setup, lab-direct, lab-wired, lab-wired-keep, lab-wireless, report, rollback, repair, lab-clean, reset, uninstall, tunnel, webui"
+        help = "connect, check, build-linux, deploy, update, status, test, lab-preflight, lab-setup, lab-direct, lab-wired, lab-wired-keep, lab-wireless, report, rollback, repair, lab-clean, reset, uninstall, tunnel, webui, verify-release"
     )]
     action: String,
     #[arg(long)]
@@ -90,10 +90,20 @@ fn cli_auth(
     })
 }
 async fn run(cli: Cli) -> Result<u8> {
-    if cli.sudo_password_stdin && matches!(cli.action.as_str(), "connect" | "webui" | "tunnel") {
+    if cli.sudo_password_stdin
+        && matches!(
+            cli.action.as_str(),
+            "connect" | "webui" | "tunnel" | "verify-release"
+        )
+    {
         bail!("--sudo-password-stdin applies to remote operations only");
     }
     match cli.action.as_str() {
+        "verify-release" => {
+            rsk_deploy::verify_local_release(&cli.project)?;
+            println!("Linux release manifest and staged inputs verified.");
+            Ok(0)
+        }
         "connect" => {
             let target = Target {
                 host: cli.host.context("--host required")?,

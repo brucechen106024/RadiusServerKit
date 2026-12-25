@@ -25,8 +25,14 @@ restart_checked(){
 action="${1:-status}"
 case "$action" in
 status)
- for s in rsk-radius rsk-web rsk-nginx mariadb; do printf '%s: ' "$s";systemctl is-active "$s" || true;done
- cat "$BASE/current/VERSION"
+ result=0
+ for s in rsk-radius rsk-web rsk-nginx mariadb; do
+  printf '%s: ' "$s"
+  systemctl is-active "$s" || result=1
+ done
+ cat "$BASE/current/VERSION" || result=1
+ if [[ $result == 0 ]]; then echo "Health: PASS"; else echo "Health: FAIL"; fi
+ exit "$result"
  ;;
 report)
  # JSON Lines of reports. No arbitrary paths or sensitive log output.
@@ -46,7 +52,11 @@ report)
   systemctl disable --now hostapd.service 2>/dev/null || true ;;
  lab-preflight|lab-direct|lab-wired|lab-wired-keep|lab-wireless) "$HELPER" "$action";;
  test)
-   result=0; for mode in lab-direct lab-wired lab-wireless;do "$HELPER" "$mode" || result=1;done;exit "$result";;
+   result=0
+   echo "Baseline test suite: direct and wired"
+   for mode in lab-direct lab-wired; do "$HELPER" "$mode" || result=1; done
+   echo "Wireless not included: run lab-wireless separately (currently BLOCKED)."
+   exit "$result";;
  repair) freeradius -XC -d "$CONF/raddb";nginx -t -c "$CONF/nginx.conf";restart_checked;rm -f "$BASE/current/.unverified";;
  rollback)
   old="$(readlink -f "$BASE/previous")";current="$(readlink -f "$BASE/current")"
