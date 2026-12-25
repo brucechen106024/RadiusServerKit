@@ -1,43 +1,36 @@
 ## Codebase Memory MCP
 
-**MANDATORY: use Codebase Memory MCP graph tools FIRST — before reading files or making code changes.**
+**Use the Codebase Memory graph tools first for structural questions (definitions, callers, call paths, architecture) when this repository is indexed.** If `list_projects` does not list it, or a result is missing or looks stale, search and read the source directly. Always confirm the source before editing.
 
-This rule applies to every request involving this codebase.
-
-Always call `list_projects` first when you do not already know the project name, then use the `display_name` or exact `name` returned by that tool.
-
-```json
-// Step 0 — discover project names
-mcp_codebase-memo_list_projects()
-
-// Step 1 — use the project identifier returned above
-mcp_codebase-memo_get_architecture({ "project": "<display_name>" })
-```
+Tool names below are the MCP tool names; your client may add a server prefix.
 
 ### Workflow
 
-1. Call `list_projects` to discover the correct project name.
-2. Call `get_architecture(project)` to understand the codebase structure.
-3. Use `search_graph` to find relevant symbols, `trace_call_path` for call chains.
-4. Use `get_code_snippet` to read specific function implementations.
-5. Only use `read_file` when you need exact raw content to edit a specific line.
+1. `list_projects` to get the project name, when you do not already know it.
+2. `get_architecture(project)` for an overview.
+3. `search_graph` to find symbols; `trace_path` for callers, callees and call chains.
+4. `get_code_snippet` to read a located symbol.
+5. Read files directly for literals, config, docs, scripts, or an exact line to edit.
 
-### Available Tools (14 MCP tools)
+### Tools
 
-**Indexing:**
-- `index_repository(repo_path)` — Index a repository into the knowledge graph
-- `list_projects` — List all indexed projects with node/edge counts
-- `delete_project(project)` — Remove a project and all its graph data
-- `index_status(project)` — Check indexing status
+**Index:**
+- `index_repository(repo_path)` — index a repository
+- `list_projects()` — indexed projects
+- `index_status(project)` — readiness and coverage gaps
+- `check_index_coverage(project, paths)` — whether cited files are fully indexed
+- `delete_project(project)` — removes a project's graph and ADRs
 
-**Querying:**
-- `search_graph(name_pattern, name_scope, label, file_pattern, exclude_file_pattern)` — Structured search by label, name/qualified_name, include/exclude file globs
-- `trace_call_path(function_name, direction, depth)` — BFS call chain traversal
-- `detect_changes(project)` — Map git diff to affected symbols + risk
-- `query_graph(query)` — Execute Cypher-like graph queries (read-only)
-- `get_graph_schema(project)` — Node/edge counts, relationship patterns
-- `get_code_snippet(qualified_name)` — Read source code for a function
-- `get_architecture(project)` — Codebase overview: languages, packages, routes, hotspots
-- `search_code(pattern, project)` — Grep-like text search within indexed files
-- `manage_adr(action)` — CRUD for Architecture Decision Records
-- `ingest_traces(traces)` — Ingest runtime traces to validate HTTP edges
+**Query:**
+- `search_graph(project, query | name_pattern, label, file_pattern)` — find symbols
+- `trace_path(project, function_name, direction, depth)` — call chain traversal
+- `get_code_snippet(project, qualified_name)` — source of one symbol
+- `search_code(project, pattern)` — text search ranked by the graph
+- `get_file_outline(project, file_path)` — declarations in one file
+- `get_architecture(project)` — languages, packages, entry points
+- `detect_changes(project)` — map a Git diff to affected symbols
+- `query_graph(project, query)` — read-only Cypher
+- `get_graph_schema(project)` — node and edge type counts
+- `compare_graphs(base_project, target_project)` — differences between two indexes
+- `manage_adr(project, mode)` — architecture decision records
+- `ingest_traces(project, traces)` — record observed runtime calls
