@@ -3,8 +3,12 @@ mod client;
 mod enroll;
 mod hostkey;
 mod openssh;
+mod remote;
 mod sudo;
 mod transfer;
 pub use client::Ssh;
+pub use remote::{staging, Remote, Stage};
 pub use sudo::{sudo_command, sudo_failure};
-pub use transfer::{assert_remote_path, Stage};
+pub use transfer::assert_remote_path;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;

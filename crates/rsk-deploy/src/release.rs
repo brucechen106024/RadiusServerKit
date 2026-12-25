@@ -4,10 +4,10 @@ use crate::{
     manifest::{release_files, supported_arch, verify_inputs},
 };
 use anyhow::{Context, Result};
-use rsk_ssh::Ssh;
+use rsk_ssh::Remote;
 use std::{fs, path::Path};
 
-pub(crate) fn stage_release(project: &Path, ssh: &Ssh) -> Result<(Scratch, String)> {
+pub(crate) fn stage_release(project: &Path, ssh: &dyn Remote) -> Result<(Scratch, String)> {
     let arch = ssh
         .exec(&["uname", "-m"], false)?
         .ensure("target arch")?

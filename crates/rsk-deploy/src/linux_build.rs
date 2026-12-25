@@ -5,10 +5,14 @@ use crate::{
 };
 use anyhow::{bail, Context, Result};
 use rsk_core::{random_hex, sha256_file, Outcome, Target};
-use rsk_ssh::Ssh;
+use rsk_ssh::{staging, Remote, Ssh};
 use std::{collections::BTreeMap, fs, path::Path};
 
 pub fn build_linux(target: Target, project: &Path, out: &Path) -> Result<Outcome> {
+    build_on(&Ssh::new(target)?, project, out)
+}
+
+fn build_on(ssh: &dyn Remote, project: &Path, out: &Path) -> Result<Outcome> {
     // Capture a local snapshot before opening a remote staging session.
     let source = source_files(project)?;
     let tmp = Scratch::new()?;
@@ -16,8 +20,7 @@ pub fn build_linux(target: Target, project: &Path, out: &Path) -> Result<Outcome
     for (name, hash) in &source {
         copy_checked(&project.join(name), &snapshot.join(name), hash)?;
     }
-    let ssh = Ssh::new(target)?;
-    let stage = ssh.staging()?;
+    let stage = staging(ssh)?;
     let archive = tmp.0.join("source.tar.gz");
     pack(&snapshot, &archive, BUILD_INPUTS)?;
     let archive_hash = sha256_file(&archive)?;
@@ -95,7 +98,9 @@ fn publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manifest::tests::fixture;
     use rsk_core::testing::TempDir;
+    use rsk_ssh::testing::{FakeRemote, STAGE};
 
     #[test]
     fn a_download_must_match_the_remote_hash_and_the_locked_dependencies() {
@@ -141,5 +146,57 @@ mod tests {
         assert!(publish(&output, &downloaded, &hashes, &manifest).is_err());
         assert!(output.join("rsk-helper").is_file());
         assert!(!output.join("manifest.json").exists());
+    }
+    /// A project and a build host holding what a successful build leaves behind.
+    fn build_host() -> (TempDir, FakeRemote) {
+        let dir = TempDir::new().unwrap();
+        fixture(dir.path()).unwrap();
+        let remote = FakeRemote::new();
+        remote.reply("sh -c", 0, "x86_64\n");
+        let lock = fs::read(dir.path().join("Cargo.lock")).unwrap();
+        for (path, content) in [
+            ("target/release/rsk-server", b"server".to_vec()),
+            ("target/release/rsk-helper", b"helper".to_vec()),
+            ("Cargo.lock", lock),
+        ] {
+            let path = format!("{STAGE}/{path}");
+            remote.files.borrow_mut().insert(path, content);
+        }
+        (dir, remote)
+    }
+    #[test]
+    fn a_build_publishes_what_the_host_built() {
+        let (dir, remote) = build_host();
+        let out = dir.path().join("out");
+        let result = build_on(&remote, dir.path(), &out).unwrap();
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(fs::read(out.join("x86_64/rsk-server")).unwrap(), b"server");
+        assert!(out.join("x86_64/manifest.json").is_file());
+        assert_eq!(
+            remote.calls().last().unwrap(),
+            &format!("rm -rf -- {STAGE}")
+        );
+    }
+    #[test]
+    fn a_failed_build_downloads_nothing() {
+        let (dir, _) = build_host();
+        let remote = FakeRemote::new();
+        remote.reply("sh -c", 101, "");
+        let out = dir.path().join("out");
+        assert_eq!(build_on(&remote, dir.path(), &out).unwrap().exit_code, 101);
+        assert!(!remote.called("download") && !out.exists());
+        assert!(remote.called("rm -rf"));
+    }
+    #[test]
+    fn a_download_that_differs_from_the_host_is_not_published() {
+        let (dir, remote) = build_host();
+        remote.reply(
+            &format!("sha256sum {STAGE}/target/release/rsk-helper"),
+            0,
+            &"0".repeat(64),
+        );
+        let out = dir.path().join("out");
+        assert!(build_on(&remote, dir.path(), &out).is_err());
+        assert!(!out.exists());
     }
 }

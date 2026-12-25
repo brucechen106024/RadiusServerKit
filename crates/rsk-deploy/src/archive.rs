@@ -29,13 +29,13 @@ pub(crate) fn pack(root: &Path, archive: &Path, items: &[&str]) -> Result<()> {
 }
 pub(crate) fn send_verified(s: &Stage<'_>, archive: &Path) -> Result<String> {
     let remote = format!("{}/payload.tar.gz", s.path());
-    s.ssh().upload(archive, &remote)?;
+    s.remote().upload(archive, &remote)?;
     let actual = s
-        .ssh()
+        .remote()
         .exec(&["sha256sum", &remote], false)?
         .ensure("remote checksum")?;
     verify_checksum(&actual.stdout, &sha256_file(archive)?).context("Upload")?;
-    s.ssh()
+    s.remote()
         .exec(&["tar", "-xzf", &remote, "-C", s.path()], false)?
         .ensure("remote extract")?;
     Ok(remote)
@@ -62,6 +62,10 @@ pub(crate) fn copy_checked(source: &Path, dest: &Path, hash: &str) -> Result<()>
 mod tests {
     use super::*;
     use rsk_core::testing::TempDir;
+    use rsk_ssh::{
+        staging,
+        testing::{FakeRemote, STAGE},
+    };
 
     #[test]
     fn a_copy_must_have_the_expected_hash() {
@@ -93,5 +97,33 @@ mod tests {
         assert!(pack(&root, &archive, &["missing"]).is_err());
         drop(scratch);
         assert!(!root.exists());
+    }
+    #[test]
+    fn an_upload_is_hashed_before_it_is_extracted() {
+        let dir = TempDir::new().unwrap();
+        let archive = dir.path().join("payload");
+        fs::write(&archive, "content").unwrap();
+        let remote = FakeRemote::new();
+        let stage = staging(&remote).unwrap();
+        let file = send_verified(&stage, &archive).unwrap();
+        assert_eq!(
+            remote.calls()[1..],
+            [
+                format!("upload {file}"),
+                format!("sha256sum {file}"),
+                format!("tar -xzf {file} -C {STAGE}"),
+            ]
+        );
+    }
+    #[test]
+    fn an_upload_that_arrived_changed_is_not_extracted() {
+        let dir = TempDir::new().unwrap();
+        let archive = dir.path().join("payload");
+        fs::write(&archive, "content").unwrap();
+        let remote = FakeRemote::new();
+        remote.reply("sha256sum", 0, &"0".repeat(64));
+        let stage = staging(&remote).unwrap();
+        assert!(send_verified(&stage, &archive).is_err());
+        assert!(!remote.called("tar"));
     }
 }

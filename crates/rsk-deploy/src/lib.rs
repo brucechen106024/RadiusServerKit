@@ -9,7 +9,7 @@ pub use linux_build::build_linux;
 pub use manifest::verify_local_release;
 use release::stage_release;
 use rsk_core::{Operation, Outcome, SudoAuth, Target};
-use rsk_ssh::Ssh;
+use rsk_ssh::{staging, Remote, Ssh};
 use std::path::Path;
 
 pub fn run_operation(
@@ -26,22 +26,43 @@ pub fn run_operation(
     if op == Operation::BuildLinux {
         return build_linux(target, project, &project.join("bin/linux"));
     }
-    let ssh = Ssh::new(target)?;
-    match op{
-        Operation::Check=>ssh.exec(&["sh","-c","cat /etc/os-release; uname -m; uname -r; df -h /; ss -lntu; command -v apt-get; command -v systemctl"],false),
-        Operation::Deploy|Operation::Update=>{
-            let (_tmp,archive)=stage_release(project,&ssh)?;let stage=ssh.staging()?;
-            send_verified(&stage,Path::new(&archive))?;
-            let script=format!("{}/scripts/install.sh",stage.path());
+    operate(&Ssh::new(target)?, op, project, &auth)
+}
+
+/// The remote part of an operation; `run_operation` has checked confirmation and authentication.
+fn operate(ssh: &dyn Remote, op: Operation, project: &Path, auth: &SudoAuth) -> Result<Outcome> {
+    match op {
+        Operation::Check => ssh.exec(
+            &[
+                "sh",
+                "-c",
+                "cat /etc/os-release; uname -m; uname -r; df -h /; ss -lntu; command -v apt-get; command -v systemctl",
+            ],
+            false,
+        ),
+        Operation::Deploy | Operation::Update => {
+            let (_tmp, archive) = stage_release(project, ssh)?;
+            let stage = staging(ssh)?;
+            send_verified(&stage, Path::new(&archive))?;
+            let script = format!("{}/scripts/install.sh", stage.path());
             // install.sh restores the previous release on TERM, so it may be timed out remotely.
-            let mut out=ssh.exec_sudo(&["bash",&script,stage.path()],&auth,true)?;
-            if matches!(auth,SudoAuth::Interactive){out.stdout="Interactive deployment finished".into();}
+            let mut out = ssh.exec_sudo(&["bash", &script, stage.path()], auth, true)?;
+            if matches!(auth, SudoAuth::Interactive) {
+                out.stdout = "Interactive deployment finished".into();
+            }
             Ok(out)
         }
-        _=>{
-            let args=["bash","/opt/radiusserverkit/current/scripts/manage.sh",op.action()];
-            if op.privileged(){ssh.exec_sudo(&args,&auth,false)}
-            else{ssh.exec(&args,false)}
+        _ => {
+            let args = [
+                "bash",
+                "/opt/radiusserverkit/current/scripts/manage.sh",
+                op.action(),
+            ];
+            if op.privileged() {
+                ssh.exec_sudo(&args, auth, false)
+            } else {
+                ssh.exec(&args, false)
+            }
         }
     }
 }
@@ -64,5 +85,73 @@ mod auth_tests {
     #[test]
     fn password_is_refused_before_connecting() {
         assert!(attempt(Operation::Status, false).contains("does not use sudo"));
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+    use crate::manifest::tests::fixture;
+    use rsk_core::testing::TempDir;
+    use rsk_ssh::testing::{FakeRemote, STAGE};
+
+    fn run(remote: &FakeRemote, op: Operation, project: &Path) -> Result<Outcome> {
+        operate(remote, op, project, &SudoAuth::NonInteractive)
+    }
+    fn project() -> TempDir {
+        let dir = TempDir::new().unwrap();
+        fixture(dir.path()).unwrap();
+        dir
+    }
+    #[test]
+    fn privileged_operations_go_through_sudo() {
+        let script = "bash /opt/radiusserverkit/current/scripts/manage.sh";
+        for op in [Operation::Repair, Operation::Rollback, Operation::Uninstall] {
+            let remote = FakeRemote::new();
+            run(&remote, op, Path::new(".")).unwrap();
+            assert_eq!(remote.calls(), [format!("sudo {script} {}", op.action())]);
+        }
+        for op in [Operation::Status, Operation::Report] {
+            let remote = FakeRemote::new();
+            run(&remote, op, Path::new(".")).unwrap();
+            assert_eq!(remote.calls(), [format!("{script} {}", op.action())]);
+        }
+    }
+    #[test]
+    fn a_deployment_installs_from_the_verified_stage_and_removes_it() {
+        let dir = project();
+        for op in [Operation::Deploy, Operation::Update] {
+            let remote = FakeRemote::new();
+            run(&remote, op, dir.path()).unwrap();
+            let calls = remote.calls();
+            let install = format!("sudo timeout bash {STAGE}/scripts/install.sh {STAGE}");
+            let extracted = calls
+                .iter()
+                .position(|c| c.starts_with("tar -xzf"))
+                .unwrap();
+            let installed = calls.iter().position(|c| *c == install).unwrap();
+            assert!(extracted < installed, "{calls:?}");
+            assert_eq!(calls.last().unwrap(), &format!("rm -rf -- {STAGE}"));
+        }
+    }
+    #[test]
+    fn nothing_is_installed_when_a_step_before_it_fails() {
+        let dir = project();
+        let zeros = "0".repeat(64);
+        for (command, code, output) in [("sha256sum", 0, zeros.as_str()), ("tar -xzf", 2, "")] {
+            let remote = FakeRemote::new();
+            remote.reply(command, code, output);
+            assert!(run(&remote, Operation::Deploy, dir.path()).is_err());
+            assert!(!remote.called("sudo"), "{command}");
+            assert!(remote.called("rm -rf"), "{command}: the stage is removed");
+        }
+    }
+    #[test]
+    fn an_unsupported_target_receives_nothing() {
+        let dir = project();
+        let remote = FakeRemote::new();
+        remote.reply("uname", 0, "aarch64");
+        assert!(run(&remote, Operation::Deploy, dir.path()).is_err());
+        assert_eq!(remote.calls(), ["uname -m"]);
     }
 }

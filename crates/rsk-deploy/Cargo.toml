@@ -10,3 +10,4 @@ rsk-core.workspace = true
 rsk-ssh.workspace = true
 [dev-dependencies]
 rsk-core = { workspace = true, features = ["test-support"] }
+rsk-ssh = { workspace = true, features = ["test-support"] }
