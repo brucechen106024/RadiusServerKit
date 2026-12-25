@@ -112,6 +112,10 @@ fn cli_auth(
         SudoAuth::NonInteractive
     })
 }
+/// Commands that run here rather than as a remote operation.
+fn handled_locally(action: &str) -> bool {
+    matches!(action, "connect" | "verify-release")
+}
 async fn run_with(
     cli: Cli,
     backend: Backend,
@@ -119,12 +123,7 @@ async fn run_with(
     stdin_is_terminal: bool,
     stdout_is_terminal: bool,
 ) -> Result<u8> {
-    if cli.sudo_password_stdin
-        && matches!(
-            cli.action.as_str(),
-            "connect" | "webui" | "tunnel" | "verify-release"
-        )
-    {
+    if cli.sudo_password_stdin && handled_locally(&cli.action) {
         bail!("--sudo-password-stdin applies to remote operations only");
     }
     match cli.action.as_str() {
