@@ -1,5 +1,5 @@
 //! Temporary directories, archives and hash-checked copies and uploads.
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use rsk_core::{capture, random_hex, sha256_file};
 use rsk_ssh::Stage;
 use std::{
@@ -34,14 +34,18 @@ pub(crate) fn send_verified(s: &Stage<'_>, archive: &Path) -> Result<String> {
         .ssh()
         .exec(&["sha256sum", &remote], false)?
         .ensure("remote checksum")?;
-    let expected = sha256_file(archive)?;
-    if actual.stdout.split_whitespace().next() != Some(expected.as_str()) {
-        bail!("Upload hash mismatch");
-    }
+    verify_checksum(&actual.stdout, &sha256_file(archive)?).context("Upload")?;
     s.ssh()
         .exec(&["tar", "-xzf", &remote, "-C", s.path()], false)?
         .ensure("remote extract")?;
     Ok(remote)
+}
+/// Checks the output of `sha256sum` against the hash computed locally.
+pub(crate) fn verify_checksum(listed: &str, expected: &str) -> Result<()> {
+    if listed.split_whitespace().next() != Some(expected) {
+        bail!("hash mismatch");
+    }
+    Ok(())
 }
 pub(crate) fn copy_checked(source: &Path, dest: &Path, hash: &str) -> Result<()> {
     if let Some(parent) = dest.parent() {
@@ -52,4 +56,42 @@ pub(crate) fn copy_checked(source: &Path, dest: &Path, hash: &str) -> Result<()>
         bail!("Source/artifact changed: {}", source.display());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsk_core::testing::TempDir;
+
+    #[test]
+    fn a_copy_must_have_the_expected_hash() {
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("in");
+        fs::write(&source, "content").unwrap();
+        let dest = dir.path().join("a/b/out");
+        copy_checked(&source, &dest, &sha256_file(&source).unwrap()).unwrap();
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "content");
+        assert!(copy_checked(&source, &dest, &"0".repeat(64)).is_err());
+    }
+    #[test]
+    fn a_checksum_line_must_match_exactly() {
+        let hash = "a".repeat(64);
+        assert!(verify_checksum(&format!("{hash}  /tmp/x\n"), &hash).is_ok());
+        for wrong in ["", "b  /tmp/x", &format!("x {hash}")] {
+            assert!(verify_checksum(wrong, &hash).is_err(), "{wrong}");
+        }
+    }
+    #[test]
+    fn scratch_is_removed_and_packed_files_can_be_read_back() {
+        let scratch = Scratch::new().unwrap();
+        let root = scratch.0.clone();
+        fs::write(root.join("item"), "x").unwrap();
+        let archive = root.join("out.tar.gz");
+        pack(&root, &archive, &["item"]).unwrap();
+        let listed = capture(Command::new("tar").arg("-tzf").arg(&archive)).unwrap();
+        assert_eq!(listed.stdout.trim(), "item");
+        assert!(pack(&root, &archive, &["missing"]).is_err());
+        drop(scratch);
+        assert!(!root.exists());
+    }
 }

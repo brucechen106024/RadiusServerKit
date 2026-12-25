@@ -76,17 +76,9 @@ pub fn capture_deadline(cmd: &mut Command, input: &[u8], limit: Duration) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{process::Command, time::Instant};
+    use crate::testing::shell;
+    use std::time::Instant;
 
-    fn shell(windows: &str, unix: &str) -> Command {
-        let mut cmd = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
-        cmd.args(if cfg!(windows) {
-            ["/C", windows]
-        } else {
-            ["-c", unix]
-        });
-        cmd
-    }
     #[test]
     fn deadline_returns_output() {
         let mut cmd = shell("findstr .", "cat");

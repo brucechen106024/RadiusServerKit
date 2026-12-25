@@ -33,16 +33,19 @@ pub fn capabilities() -> serde_json::Value {
         .collect();
     json!({"tools":tools,"wireless_module":Path::new("/sys/module/mac80211_hwsim").exists(),"note":"Runtime requires actual Linux namespace capabilities; wireless runner is not implemented."})
 }
-pub fn run(mode: &str, keep: bool) -> Result<Report> {
-    if !["direct", "wired", "wireless"].contains(&mode) {
-        bail!("Invalid lab mode")
-    }
+fn missing_prerequisite(mode: &str, exists: impl Fn(&str) -> bool) -> bool {
     let required = if mode == "wired" {
         &TOOLS[..11]
     } else {
         &TOOLS[..4]
     };
-    if mode == "wireless" || required.iter().any(|x| !tool_exists(x)) {
+    mode == "wireless" || required.iter().any(|tool| !exists(tool))
+}
+pub fn run(mode: &str, keep: bool) -> Result<Report> {
+    if !["direct", "wired", "wireless"].contains(&mode) {
+        bail!("Invalid lab mode")
+    }
+    if missing_prerequisite(mode, tool_exists) {
         let report = Report {
             run_id: random_hex(6),
             mode: mode.into(),
@@ -103,4 +106,27 @@ fn save_report(report: &Report) -> Result<()> {
         .ensure("report owner")?;
     capture(Command::new("chmod").args(["640", path_str(&file)?]))?.ensure("report mode")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::*;
+
+    #[test]
+    fn a_lab_is_blocked_without_its_tools() {
+        let without = |name: &'static str| move |tool: &str| tool != name;
+        assert!(!missing_prerequisite("direct", |_| true));
+        assert!(!missing_prerequisite("wired", |_| true));
+        assert!(
+            missing_prerequisite("wireless", |_| true),
+            "no wireless runner"
+        );
+        assert!(missing_prerequisite("direct", without("radclient")));
+        assert!(!missing_prerequisite("direct", without("hostapd")));
+        assert!(missing_prerequisite("wired", without("hostapd")));
+    }
+    #[test]
+    fn an_unknown_mode_is_refused() {
+        assert!(run("bogus", false).is_err());
+    }
 }

@@ -10,3 +10,5 @@ rsk-core.workspace = true
 axum.workspace = true
 tokio.workspace = true
 rsk-lab.workspace = true
+[dev-dependencies]
+rsk-core = { workspace = true, features = ["test-support"] }

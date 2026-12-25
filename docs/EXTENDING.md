@@ -27,8 +27,8 @@
 - 新的檢查加進 `tests/support/checks.js`，不另寫啟動腳本。
 - 要執行外部工具（`openssl`、`ip`、`ssh`）的程式，把判斷抽成純函式測；整段流程由 Linux 腳本測試或實機驗證。
 
-## 目前沒有單元測試的模組
+## 每個區塊都要有測試
 
-`rsk-core`：`command`、`files`。`rsk-deploy`：`archive`、`linux_build`、`release`。`rsk-lab`：`direct`、`system`、`wired`。`rsk-pki`：`ca`、`server`、`tool`。`rsk-ssh`：`client`。`rsk-server`、`rsk-helper` 的進入點。
+`tests/test_run_blocks.js` 會擋下任何有函式卻沒有測試的模組。進入點用 `crate::main`／`crate::lib`。
 
-改到這些模組時，先替要改的行為補測試。
+單元測試證明的是判斷邏輯；`openssl`、`ip`、`ssh` 實際執行的結果仍要靠 Linux 腳本測試和實機實驗。

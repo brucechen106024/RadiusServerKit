@@ -1,5 +1,8 @@
 //! Standalone CA: workspace, CSR signing, revocation and CRL.
-use crate::{tool::tool, valid_identity};
+use crate::{
+    tool::{leaf_extensions, tool},
+    valid_identity,
+};
 use anyhow::{bail, Context, Result};
 use rsk_core::{capture, path_str, random_hex, set_mode};
 use std::{
@@ -130,21 +133,15 @@ pub fn sign_csr(
         "sep_multiline,sname,space_eq",
     ]))?
     .ensure("CSR signature")?;
-    // Restrict issuance to one explicitly approved exact CN; do not copy requester extensions.
-    let cns: Vec<_> = subject
-        .stdout
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("CN = "))
-        .collect();
-    if cns.len() != 1 || cns[0] != identity {
-        bail!("CSR commonName does not match approved identity");
-    }
+    check_common_name(&subject.stdout, identity)?;
     let cert = root.join("issued").join(format!("{identity}.pem"));
     if cert.exists() {
         bail!("Certificate exists");
     }
     let ext = root.join(format!("issue-{}.ext", random_hex(8)));
-    fs::write(&ext,format!("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage={}\n{}",if role=="server"{"serverAuth"}else{"clientAuth"},dns.map(|d|format!("subjectAltName=DNS:{d}\n")).filter(|_|role=="server").unwrap_or_default()))?;
+    let server = role == "server";
+    let eku = if server { "serverAuth" } else { "clientAuth" };
+    fs::write(&ext, leaf_extensions(eku, dns.filter(|_| server)))?;
     let result = tool(
         "openssl",
         &[
@@ -163,6 +160,17 @@ pub fn sign_csr(
     let _ = fs::remove_file(ext);
     result?;
     Ok(cert)
+}
+/// Restricts issuance to one explicitly approved exact CN.
+fn check_common_name(subject: &str, identity: &str) -> Result<()> {
+    let names: Vec<_> = subject
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("CN = "))
+        .collect();
+    if names != [identity] {
+        bail!("CSR commonName does not match approved identity");
+    }
+    Ok(())
 }
 pub fn generate_crl(root: &Path) -> Result<()> {
     let _lock = CaLock::acquire(root)?;
@@ -197,4 +205,55 @@ pub fn revoke(root: &Path, identity: &str) -> Result<()> {
         ],
     )?;
     write_crl(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsk_core::testing::TempDir;
+
+    #[test]
+    fn only_one_operation_holds_the_ca() {
+        let dir = TempDir::new().unwrap();
+        let held = CaLock::acquire(dir.path()).unwrap();
+        for result in [generate_crl(dir.path()), revoke(dir.path(), "camera01")] {
+            assert!(result.unwrap_err().to_string().contains("CA busy"));
+        }
+        drop(held);
+        CaLock::acquire(dir.path()).unwrap();
+    }
+    #[test]
+    fn bad_requests_are_refused_before_anything_is_written() {
+        let dir = TempDir::new().unwrap();
+        let csr = dir.path().join("x.csr");
+        for (identity, role, dns) in [
+            ("a/b", "client", None),
+            ("ok", "admin", None),
+            ("ok", "server", None),
+            ("ok", "server", Some("bad name")),
+        ] {
+            assert!(
+                sign_csr(dir.path(), identity, &csr, role, dns).is_err(),
+                "{identity} {role}"
+            );
+        }
+        assert!(revoke(dir.path(), "../x").is_err());
+        assert!(
+            init_ca(dir.path(), "Test-CA").is_err(),
+            "existing workspace"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+    #[test]
+    fn a_csr_must_name_exactly_the_approved_identity() {
+        assert!(check_common_name("subject=\n    CN = camera01\n", "camera01").is_ok());
+        for subject in [
+            "",
+            "    CN = other\n",
+            "    CN = camera01\n    CN = camera01\n",
+            "    CN = camera01x\n",
+        ] {
+            assert!(check_common_name(subject, "camera01").is_err(), "{subject}");
+        }
+    }
 }

@@ -19,6 +19,23 @@ pub(crate) fn stage_release(project: &Path, ssh: &Ssh) -> Result<(Scratch, Strin
     let manifest = verify_inputs(project, &binaries, &arch)?;
     let tmp = Scratch::new()?;
     let root = tmp.0.join("release");
+    assemble(project, &binaries, &manifest, &root)?;
+    let archive = tmp.0.join("release.tar.gz");
+    pack(
+        &root,
+        &archive,
+        &["VERSION", "bin", "scripts", "Cargo.lock", "manifest.json"],
+    )?;
+    Ok((tmp, archive.to_string_lossy().into_owned()))
+}
+
+/// Copies the files of a release into `root`, each checked against the manifest.
+fn assemble(
+    project: &Path,
+    binaries: &Path,
+    manifest: &serde_json::Value,
+    root: &Path,
+) -> Result<()> {
     fs::create_dir_all(root.join("bin"))?;
     for name in ["rsk-server", "rsk-helper"] {
         let hash = manifest["sha256"][name]
@@ -44,11 +61,34 @@ pub(crate) fn stage_release(project: &Path, ssh: &Ssh) -> Result<(Scratch, Strin
         root.join("manifest.json"),
         serde_json::to_vec_pretty(&manifest)?,
     )?;
-    let archive = tmp.0.join("release.tar.gz");
-    pack(
-        &root,
-        &archive,
-        &["VERSION", "bin", "scripts", "Cargo.lock", "manifest.json"],
-    )?;
-    Ok((tmp, archive.to_string_lossy().into_owned()))
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::tests::fixture;
+    use rsk_core::testing::TempDir;
+
+    #[test]
+    fn a_release_holds_only_verified_files() {
+        let dir = TempDir::new().unwrap();
+        let binaries = fixture(dir.path()).unwrap();
+        let manifest = verify_inputs(dir.path(), &binaries, "x86_64").unwrap();
+        let root = dir.path().join("release");
+        assemble(dir.path(), &binaries, &manifest, &root).unwrap();
+        for name in [
+            "bin/rsk-server",
+            "bin/rsk-helper",
+            "scripts/install.sh",
+            "scripts/manage.sh",
+            "VERSION",
+            "Cargo.lock",
+            "manifest.json",
+        ] {
+            assert!(root.join(name).is_file(), "{name}");
+        }
+        fs::write(binaries.join("rsk-server"), "tampered").unwrap();
+        assert!(assemble(dir.path(), &binaries, &manifest, &dir.path().join("again")).is_err());
+    }
 }

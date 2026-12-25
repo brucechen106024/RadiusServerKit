@@ -5,6 +5,7 @@ use anyhow::Result;
 use std::{
     fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 /// A valid profile on a documentation address: nothing answers it.
@@ -33,6 +34,17 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// A platform shell running one fixed script, for tests of process handling.
+pub fn shell(windows: &str, unix: &str) -> Command {
+    let mut cmd = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+    cmd.args(if cfg!(windows) {
+        ["/C", windows]
+    } else {
+        ["-c", unix]
+    });
+    cmd
 }
 
 #[cfg(test)]

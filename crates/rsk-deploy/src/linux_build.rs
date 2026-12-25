@@ -1,9 +1,9 @@
 //! Building the Linux binaries on the enrolled build host.
 use crate::{
-    archive::{copy_checked, pack, send_verified, Scratch},
+    archive::{copy_checked, pack, send_verified, verify_checksum, Scratch},
     manifest::{source_files, supported_arch, BUILD_INPUTS},
 };
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use rsk_core::{random_hex, sha256_file, Outcome, Target};
 use rsk_ssh::Ssh;
 use std::{collections::BTreeMap, fs, path::Path};
@@ -43,33 +43,87 @@ pub fn build_linux(target: Target, project: &Path, out: &Path) -> Result<Outcome
             .ensure("artifact checksum")?;
         ssh.download(&path, &tmp.0.join(name))?;
         let hash = sha256_file(&tmp.0.join(name))?;
-        if expected.stdout.split_whitespace().next() != Some(hash.as_str()) {
-            bail!("Downloaded artifact hash mismatch: {name}");
-        }
-        if name == "Cargo.lock" && source.get(name) != Some(&hash) {
-            bail!("Remote Cargo.lock does not match the source snapshot");
-        }
+        check_artifact(name, &expected.stdout, &hash, &source)?;
         hashes.insert(name, hash);
-    }
-    // Publish the manifest last; an interrupted copy leaves no valid manifest.
-    fs::create_dir_all(&output)?;
-    let manifest_path = output.join("manifest.json");
-    if manifest_path.exists() {
-        fs::remove_file(&manifest_path)?;
-    }
-    for (name, hash) in &hashes {
-        copy_checked(&tmp.0.join(name), &output.join(name), hash)?;
     }
     let manifest = serde_json::json!({
         "schema_version": 2, "version": rsk_core::VERSION, "arch": arch,
         "source_archive_sha256": archive_hash, "source_files": source, "sha256": hashes
     });
-    let pending = output.join(format!("manifest-{}.tmp", random_hex(8)));
-    fs::write(&pending, serde_json::to_vec_pretty(&manifest)?)?;
-    fs::rename(pending, manifest_path)?;
+    publish(&output, &tmp.0, &hashes, &manifest)?;
     Ok(Outcome {
         exit_code: 0,
         stdout: format!("Build downloaded to {}", output.display()),
         stderr: result.stderr,
     })
+}
+
+/// A downloaded file must be what the build host hashed, and built from the locked dependencies.
+fn check_artifact(
+    name: &str,
+    listed: &str,
+    hash: &str,
+    source: &BTreeMap<String, String>,
+) -> Result<()> {
+    verify_checksum(listed, hash).with_context(|| format!("Downloaded artifact: {name}"))?;
+    if name == "Cargo.lock" && source.get(name).map(String::as_str) != Some(hash) {
+        bail!("Remote Cargo.lock does not match the source snapshot");
+    }
+    Ok(())
+}
+/// Publishes the manifest last, so that an interrupted copy leaves no valid manifest.
+fn publish(
+    output: &Path,
+    downloaded: &Path,
+    hashes: &BTreeMap<&str, String>,
+    manifest: &serde_json::Value,
+) -> Result<()> {
+    fs::create_dir_all(output)?;
+    let manifest_path = output.join("manifest.json");
+    if manifest_path.exists() {
+        fs::remove_file(&manifest_path)?;
+    }
+    for (name, hash) in hashes {
+        copy_checked(&downloaded.join(name), &output.join(name), hash)?;
+    }
+    let pending = output.join(format!("manifest-{}.tmp", random_hex(8)));
+    fs::write(&pending, serde_json::to_vec_pretty(manifest)?)?;
+    fs::rename(pending, manifest_path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsk_core::testing::TempDir;
+
+    #[test]
+    fn a_download_must_match_the_remote_hash_and_the_locked_dependencies() {
+        let hash = "a".repeat(64);
+        let source = BTreeMap::from([("Cargo.lock".to_string(), hash.clone())]);
+        let listed = format!("{hash}  /tmp/file");
+        check_artifact("rsk-server", &listed, &hash, &source).unwrap();
+        check_artifact("Cargo.lock", &listed, &hash, &source).unwrap();
+        assert!(check_artifact("rsk-server", &listed, &"b".repeat(64), &source).is_err());
+        let other = "b".repeat(64);
+        assert!(check_artifact("Cargo.lock", &other, &other, &source).is_err());
+    }
+    #[test]
+    fn the_manifest_exists_only_after_every_artifact_was_published() {
+        let dir = TempDir::new().unwrap();
+        let (downloaded, output) = (dir.path().join("in"), dir.path().join("out"));
+        fs::create_dir(&downloaded).unwrap();
+        fs::write(downloaded.join("rsk-server"), "bin").unwrap();
+        let good = sha256_file(&downloaded.join("rsk-server")).unwrap();
+        let manifest = serde_json::json!({"version":"x"});
+        let mut hashes = BTreeMap::from([("rsk-server", good)]);
+        publish(&output, &downloaded, &hashes, &manifest).unwrap();
+        assert!(output.join("manifest.json").is_file());
+        hashes.insert("rsk-server", "0".repeat(64));
+        assert!(publish(&output, &downloaded, &hashes, &manifest).is_err());
+        assert!(
+            !output.join("manifest.json").exists(),
+            "old manifest must not survive"
+        );
+    }
 }

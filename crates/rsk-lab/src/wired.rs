@@ -8,6 +8,26 @@ use anyhow::{bail, Context, Result};
 use rsk_core::{capture, capture_input, path_str};
 use std::{fs, path::Path, process::Command, thread, time::Duration};
 
+/// Rules of the private data-plane gate: closed drops everything from the supplicant side.
+fn gate_rules(allow: bool) -> &'static str {
+    if allow {
+        "flush chain inet rsk gate\n"
+    } else {
+        "flush chain inet rsk gate\nadd rule inet rsk gate iifname \"rska0\" drop\n"
+    }
+}
+fn authenticator_config(secret: &str, control: &Path) -> String {
+    format!("interface=rska0\ndriver=wired\nieee8021x=1\neap_server=0\nauth_server_addr=127.0.0.1\nauth_server_port=1812\nauth_server_shared_secret={secret}\nctrl_interface={}\n", control.display())
+}
+fn rogue_config(supplicant: &str) -> String {
+    supplicant
+        .replace("/pki/client.pem", "/rogue.pem")
+        .replace("/pki/client.key", "/rogue.key")
+}
+fn is_authorized(exit_code: i32, station: &str) -> bool {
+    exit_code == 0 && station.contains("[AUTHORIZED]")
+}
+
 impl Lab {
     pub(crate) fn wired(&mut self) -> Result<()> {
         let a = self.auth.clone();
@@ -49,12 +69,11 @@ impl Lab {
         ))?
         .ensure("private nft chain")?;
         let gate = |allow: bool| -> Result<()> {
-            let rule = if allow {
-                "flush chain inet rsk gate\n"
-            } else {
-                "flush chain inet rsk gate\nadd rule inet rsk gate iifname \"rska0\" drop\n"
-            };
-            capture_input(&mut ns(&a, &["nft", "-f", "-"]), rule.as_bytes())?.ensure("gate")?;
+            capture_input(
+                &mut ns(&a, &["nft", "-f", "-"]),
+                gate_rules(allow).as_bytes(),
+            )?
+            .ensure("gate")?;
             Ok(())
         };
         let ping = || {
@@ -85,7 +104,7 @@ impl Lab {
         fs::create_dir(&hdir)?;
         fs::create_dir(&wdir)?;
         let h = self.dir.join("hostapd.conf");
-        fs::write(&h,format!("interface=rska0\ndriver=wired\nieee8021x=1\neap_server=0\nauth_server_addr=127.0.0.1\nauth_server_port=1812\nauth_server_shared_secret={}\nctrl_interface={}\n",self.secret,hdir.display()))?;
+        fs::write(&h, authenticator_config(&self.secret, &hdir))?;
         let w = self.dir.join("wpa.conf");
         fs::write(
             &w,
@@ -125,7 +144,7 @@ impl Lab {
                     &mac,
                 ],
             ))
-            .map(|x| x.exit_code == 0 && x.stdout.contains("[AUTHORIZED]"))
+            .map(|x| is_authorized(x.exit_code, &x.stdout))
             .unwrap_or(false)
         };
         let alive = || {
@@ -190,13 +209,11 @@ impl Lab {
         ]))?
         .ensure("untrusted client certificate")?;
         let rogue = self.dir.join("rogue.conf");
-        let text = format!(
+        let text = rogue_config(&format!(
             "ctrl_interface={}\n{}",
             wdir.display(),
             self.supplicant_config()
-        )
-        .replace("/pki/client.pem", "/rogue.pem")
-        .replace("/pki/client.key", "/rogue.key");
+        ));
         fs::write(&rogue, text)?;
         self.restart_authenticator(&a, "hostapd-rogue", &h, &hdir)?;
         self.attempt(&c, "rogue", &rogue, "CTRL-EVENT-EAP-FAILURE")?;
@@ -283,5 +300,39 @@ impl Lab {
             || fs::read_to_string(&log).is_ok_and(|t| t.contains(event)),
             30,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_closed_gate_drops_the_supplicant_side() {
+        assert!(gate_rules(false).contains("iifname \"rska0\" drop"));
+        assert!(!gate_rules(true).contains("drop"));
+        assert!(gate_rules(true).starts_with("flush chain"));
+    }
+    #[test]
+    fn only_the_authorized_flag_authorizes() {
+        assert!(is_authorized(0, "flags=[AUTH][AUTHORIZED]"));
+        assert!(!is_authorized(1, "[AUTHORIZED]"));
+        assert!(!is_authorized(0, "flags=[AUTH]"));
+    }
+    #[test]
+    fn the_authenticator_uses_the_lab_radius_secret() {
+        let text = authenticator_config("s3cret", Path::new("/run/h"));
+        assert!(text.contains("auth_server_shared_secret=s3cret\n"));
+        assert!(text.contains("ctrl_interface=/run/h\n") && text.contains("ieee8021x=1\n"));
+    }
+    #[test]
+    fn the_rogue_client_presents_the_untrusted_certificate() {
+        let text = rogue_config(
+            "ca=\"/d/pki/ca.pem\" cert=\"/d/pki/client.pem\" key=\"/d/pki/client.key\"",
+        );
+        assert_eq!(
+            text,
+            "ca=\"/d/pki/ca.pem\" cert=\"/d/rogue.pem\" key=\"/d/rogue.key\""
+        );
     }
 }

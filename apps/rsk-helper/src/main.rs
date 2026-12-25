@@ -13,14 +13,12 @@ fn main() -> ExitCode {
 fn run() -> Result<u8> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let action = args.first().map(String::as_str).unwrap_or("");
+    check_arguments(&args)?;
     match action {
         "init" => {
             let conf = Path::new("/etc/radiusserverkit");
             let pki = conf.join("pki");
             let radius = conf.join("raddb");
-            if args.len() != 1 {
-                bail!("No arguments accepted for init");
-            }
             rsk_pki::generate(&pki, false)?;
             if !radius.exists() {
                 rsk_pki::make_radius_config(&radius, &pki, None)?;
@@ -35,31 +33,16 @@ fn run() -> Result<u8> {
             Ok(0)
         }
         "lab-direct" | "lab-wired" | "lab-wired-keep" | "lab-wireless" => {
-            if args.len() != 1 {
-                bail!("Unexpected extra arguments");
-            }
-            let mode = if action == "lab-direct" {
-                "direct"
-            } else if action == "lab-wireless" {
-                "wireless"
-            } else {
-                "wired"
-            };
-            let r = rsk_lab::run(mode, action == "lab-wired-keep")?;
+            let (mode, keep) = lab_mode(action);
+            let r = rsk_lab::run(mode, keep)?;
             println!("{}", serde_json::to_string_pretty(&r)?);
             Ok(if r.status == Status::Pass { 0 } else { 2 })
         }
         "pki-init-ca" => {
-            if args.len() != 3 {
-                bail!("pki-init-ca <workspace> <CA-name>");
-            }
             rsk_pki::init_ca(Path::new(&args[1]), &args[2])?;
             Ok(0)
         }
         "pki-sign" => {
-            if !(args.len() == 5 || args.len() == 6) {
-                bail!("pki-sign <workspace> <identity> <csr> <client|server> [dns]");
-            }
             let path = rsk_pki::sign_csr(
                 Path::new(&args[1]),
                 &args[2],
@@ -71,32 +54,20 @@ fn run() -> Result<u8> {
             Ok(0)
         }
         "pki-crl" => {
-            if args.len() != 2 {
-                bail!("pki-crl <workspace>");
-            }
             rsk_pki::generate_crl(Path::new(&args[1]))?;
             Ok(0)
         }
         "pki-revoke" => {
-            if args.len() != 3 {
-                bail!("pki-revoke <workspace> <identity>");
-            }
             rsk_pki::revoke(Path::new(&args[1]), &args[2])?;
             Ok(0)
         }
         "pki-csr" => {
-            if args.len() != 4 {
-                bail!("pki-csr <workspace> <identity> <RSA2048|RSA4096|ECCP256|ECCP384>");
-            }
             // Standalone helper subcommand invoked directly by an authorized local administrator, not from server web API.
             let path = rsk_pki::create_csr(Path::new(&args[1]), &args[2], &args[3])?;
             println!("{}", path.display());
             Ok(0)
         }
         "pki-verify" => {
-            if !(args.len() == 4 || args.len() == 5) {
-                bail!("pki-verify <cert> <ca> <sslclient|sslserver> [crl]");
-            }
             let good = rsk_pki::verify(
                 Path::new(&args[1]),
                 Path::new(&args[2]),
@@ -107,5 +78,96 @@ fn run() -> Result<u8> {
             Ok(if good { 0 } else { 1 })
         }
         _ => bail!("Unknown helper action"),
+    }
+}
+/// Which actions exist and how many arguments (the action included) each one takes.
+fn check_arguments(args: &[String]) -> Result<()> {
+    let (accepted, usage): (&[usize], &str) = match args.first().map(String::as_str) {
+        Some("lab-preflight") => return Ok(()),
+        Some("init") => (&[1], "No arguments accepted for init"),
+        Some("lab-direct" | "lab-wired" | "lab-wired-keep" | "lab-wireless") => {
+            (&[1], "Unexpected extra arguments")
+        }
+        Some("pki-init-ca") => (&[3], "pki-init-ca <workspace> <CA-name>"),
+        Some("pki-sign") => (
+            &[5, 6],
+            "pki-sign <workspace> <identity> <csr> <client|server> [dns]",
+        ),
+        Some("pki-crl") => (&[2], "pki-crl <workspace>"),
+        Some("pki-revoke") => (&[3], "pki-revoke <workspace> <identity>"),
+        Some("pki-csr") => (
+            &[4],
+            "pki-csr <workspace> <identity> <RSA2048|RSA4096|ECCP256|ECCP384>",
+        ),
+        Some("pki-verify") => (
+            &[4, 5],
+            "pki-verify <cert> <ca> <sslclient|sslserver> [crl]",
+        ),
+        _ => bail!("Unknown helper action"),
+    };
+    if !accepted.contains(&args.len()) {
+        bail!("{usage}");
+    }
+    Ok(())
+}
+fn lab_mode(action: &str) -> (&'static str, bool) {
+    match action {
+        "lab-direct" => ("direct", false),
+        "lab-wireless" => ("wireless", false),
+        _ => ("wired", action == "lab-wired-keep"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(line: &str) -> Result<()> {
+        check_arguments(
+            &line
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+        )
+    }
+    #[test]
+    fn every_action_takes_a_fixed_number_of_arguments() {
+        for good in [
+            "init",
+            "lab-direct",
+            "lab-wired-keep",
+            "lab-preflight",
+            "pki-init-ca d n",
+            "pki-sign d i c client",
+            "pki-sign d i c server dns",
+            "pki-crl d",
+            "pki-revoke d i",
+            "pki-csr d i ECCP256",
+            "pki-verify c a sslclient",
+            "pki-verify c a sslclient crl",
+        ] {
+            assert!(check(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "rm",
+            "init x",
+            "lab-wired x",
+            "pki-init-ca d",
+            "pki-sign d i c",
+            "pki-crl",
+            "pki-revoke d",
+            "pki-csr d i",
+            "pki-verify c a",
+        ] {
+            assert!(check(bad).is_err(), "{bad}");
+        }
+    }
+    #[test]
+    fn lab_actions_map_to_a_mode_and_whether_to_keep_it() {
+        assert_eq!(lab_mode("lab-direct"), ("direct", false));
+        assert_eq!(lab_mode("lab-wired"), ("wired", false));
+        assert_eq!(lab_mode("lab-wired-keep"), ("wired", true));
+        assert_eq!(lab_mode("lab-wireless"), ("wireless", false));
     }
 }

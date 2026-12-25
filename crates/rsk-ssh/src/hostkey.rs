@@ -58,13 +58,13 @@ pub(crate) fn matching_keys(candidates: &str, target: &Target) -> Result<String>
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use rsk_core::testing::TempDir;
     use std::{fs, path::Path};
 
     /// Throwaway key: (scanned-style line, fingerprint).
-    fn key(dir: &Path, name: &str) -> (String, String) {
+    pub(crate) fn key(dir: &Path, name: &str) -> (String, String) {
         let path = dir.join(name);
         capture(
             openssh("ssh-keygen")

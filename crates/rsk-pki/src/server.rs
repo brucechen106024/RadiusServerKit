@@ -1,31 +1,33 @@
 //! The CA, server and lab client certificates used by FreeRADIUS.
-use crate::tool::tool;
+use crate::tool::{leaf_extensions, tool};
 use anyhow::{bail, Result};
 use rsk_core::{path_str, set_mode};
 use std::{fs, path::Path};
 
+/// True when a complete PKI is already there, false when the directory holds none. Anything in
+/// between is refused: without this, certificates whose CA key was lost would be overwritten.
+fn existing(root: &Path, lab: bool) -> Result<bool> {
+    const SERVER: [&str; 3] = ["ca.pem", "server.pem", "server.key"];
+    const CLIENT: [&str; 2] = ["client.pem", "client.key"];
+    let present = |name: &&str| root.join(name).is_file();
+    let has_key = present(&"ca.key");
+    let complete = SERVER.iter().all(present) && (!lab || CLIENT.iter().all(present));
+    if has_key && complete {
+        return Ok(true);
+    }
+    if has_key || SERVER.iter().chain(&CLIENT).any(|f| root.join(f).exists()) {
+        bail!("Partial PKI exists; review manually");
+    }
+    Ok(false)
+}
 pub fn generate(root: &Path, lab: bool) -> Result<()> {
     fs::create_dir_all(root)?;
     set_mode(root, 0o750)?;
-    let ca = root.join("ca.key");
-    let cap = root.join("ca.pem");
-    if ca.exists() {
-        let names = if lab {
-            vec![
-                "ca.pem",
-                "server.pem",
-                "server.key",
-                "client.pem",
-                "client.key",
-            ]
-        } else {
-            vec!["ca.pem", "server.pem", "server.key"]
-        };
-        if names.iter().any(|f| !root.join(f).is_file()) {
-            bail!("Partial PKI exists; review manually");
-        }
+    if existing(root, lab)? {
         return Ok(());
     }
+    let ca = root.join("ca.key");
+    let cap = root.join("ca.pem");
     tool(
         "openssl",
         &[
@@ -79,7 +81,8 @@ pub fn generate(root: &Path, lab: bool) -> Result<()> {
             ],
         )?;
         set_mode(&key, 0o600)?;
-        fs::write(&ext,format!("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage={eku}\n{}",if name=="server"{"subjectAltName=DNS:radiusserverkit\n"}else{""}))?;
+        let san = (name == "server").then_some("radiusserverkit");
+        fs::write(&ext, leaf_extensions(eku, san))?;
         tool(
             "openssl",
             &[
@@ -111,4 +114,45 @@ pub fn generate(root: &Path, lab: bool) -> Result<()> {
         set_mode(&f, 0o640)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsk_core::testing::TempDir;
+
+    fn with(files: &[&str]) -> TempDir {
+        let dir = TempDir::new().unwrap();
+        for name in files {
+            fs::write(dir.path().join(name), "kept").unwrap();
+        }
+        dir
+    }
+    #[test]
+    fn a_complete_pki_is_kept_and_an_empty_directory_is_new() {
+        let complete = with(&["ca.key", "ca.pem", "server.pem", "server.key"]);
+        assert!(existing(complete.path(), false).unwrap());
+        assert!(
+            existing(complete.path(), true).is_err(),
+            "lab also needs client files"
+        );
+        assert!(!existing(with(&[]).path(), false).unwrap());
+    }
+    #[test]
+    fn certificates_without_their_ca_key_are_never_overwritten() {
+        for leftover in [
+            "ca.pem",
+            "server.pem",
+            "server.key",
+            "client.pem",
+            "client.key",
+        ] {
+            let dir = with(&[leftover]);
+            assert!(generate(dir.path(), false).is_err(), "{leftover}");
+            assert_eq!(
+                fs::read_to_string(dir.path().join(leftover)).unwrap(),
+                "kept"
+            );
+        }
+    }
 }

@@ -47,3 +47,30 @@ pub fn capture_input(cmd: &mut Command, input: &[u8]) -> Result<Outcome> {
         stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::shell;
+
+    #[test]
+    fn exit_code_and_output_are_captured() {
+        let out = capture(&mut shell("echo seen& exit 3", "echo seen; exit 3")).unwrap();
+        assert_eq!((out.exit_code, out.stdout.trim()), (3, "seen"));
+    }
+    #[test]
+    fn a_failure_names_the_step() {
+        let out = capture(&mut shell("exit 4", "exit 4")).unwrap();
+        let error = out.ensure("pack source").unwrap_err().to_string();
+        assert!(error.starts_with("pack source: exit 4"), "{error}");
+    }
+    #[test]
+    fn input_reaches_the_child() {
+        let out = capture_input(&mut shell("findstr .", "cat"), b"line\n").unwrap();
+        assert_eq!(out.stdout.trim(), "line");
+    }
+    #[test]
+    fn a_missing_tool_is_an_error() {
+        assert!(capture(&mut Command::new("rsk-no-such-tool")).is_err());
+    }
+}

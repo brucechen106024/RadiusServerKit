@@ -188,3 +188,68 @@ impl Ssh {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsk_core::testing::{target, TempDir};
+
+    fn ssh(dir: &TempDir, host: &str) -> Ssh {
+        Ssh {
+            target: Target {
+                host: host.into(),
+                ..target()
+            },
+            dir: dir.path().to_path_buf(),
+        }
+    }
+    fn arguments(ssh: &Ssh, copy: bool, batch: bool) -> Vec<String> {
+        let mut cmd = Command::new("ssh");
+        ssh.options(&mut cmd, copy, batch).unwrap();
+        cmd.get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+    #[test]
+    fn sftp_brackets_an_ipv6_host() {
+        let dir = TempDir::new().unwrap();
+        assert_eq!(ssh(&dir, "2001:db8::1").scp_host(), "nobody@[2001:db8::1]");
+        assert_eq!(ssh(&dir, "192.0.2.1").scp_host(), "nobody@192.0.2.1");
+    }
+    #[test]
+    fn nothing_runs_without_an_enrolled_key_and_a_matching_pin() {
+        let dir = TempDir::new().unwrap();
+        let mut ssh = ssh(&dir, "192.0.2.1");
+        assert!(ssh
+            .exec(&["id"], false)
+            .unwrap_err()
+            .to_string()
+            .contains("not enrolled"));
+        assert!(ssh.tunnel(0).is_err());
+        let (line, fingerprint) = crate::hostkey::tests::key(dir.path(), "id_ed25519");
+        fs::write(ssh.known(), &line).unwrap();
+        assert!(ssh
+            .exec(&["id"], false)
+            .unwrap_err()
+            .to_string()
+            .contains("changed"));
+        ssh.target.fingerprint = fingerprint;
+        let strict = arguments(&ssh, false, true);
+        for expected in [
+            "StrictHostKeyChecking=yes",
+            "IdentitiesOnly=yes",
+            "BatchMode=yes",
+            "-p",
+        ] {
+            assert!(
+                strict.iter().any(|a| a == expected),
+                "{expected}: {strict:?}"
+            );
+        }
+        let first_login = arguments(&ssh, true, false);
+        assert!(first_login.iter().any(|a| a == "-P"));
+        assert!(!first_login
+            .iter()
+            .any(|a| a == "PreferredAuthentications=publickey"));
+    }
+}

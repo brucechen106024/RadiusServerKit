@@ -9,3 +9,5 @@ serde_json.workspace = true
 rsk-core.workspace = true
 rsk-lab.workspace = true
 rsk-pki.workspace = true
+[dev-dependencies]
+rsk-core = { workspace = true, features = ["test-support"] }

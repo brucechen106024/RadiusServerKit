@@ -104,7 +104,7 @@ pub fn verify_local_release(project: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::archive::Scratch;
     use std::path::PathBuf;
@@ -116,7 +116,7 @@ mod tests {
         assert!(supported_arch("").is_err());
     }
 
-    fn fixture(root: &Path) -> Result<PathBuf> {
+    pub(crate) fn fixture(root: &Path) -> Result<PathBuf> {
         for name in [
             "Cargo.toml",
             "Cargo.lock",

@@ -17,7 +17,14 @@ function crateCheck(block) {
     if (!dir || rest.length || (module && !fs.existsSync(file))) return {error:"Unknown block: " + block};
     // Cargo reports success when a filter matches nothing.
     if (module && !/#\[(tokio::)?test\b/.test(fs.readFileSync(file, "utf8"))) return {error:block + " has no tests"};
-    const args = ["test", "--locked", "-p", crate, ...(module ? [module + "::"] : [])];
+    const args = ["test", "--locked", "-p", crate];
+    if (module === "main" || module === "lib") {
+        const others = fs.readdirSync(path.join(dir, "src")).map(name => name.slice(0, -3))
+            .filter(name => name !== module);
+        args.push("--", ...others.flatMap(name => ["--skip", name + "::"]));
+    } else if (module) {
+        args.push(module + "::");
+    }
     return {check:[block, "cargo", args, ""]};
 }
 

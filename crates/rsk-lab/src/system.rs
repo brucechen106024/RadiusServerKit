@@ -25,3 +25,28 @@ pub(crate) fn wait(test: impl Fn() -> bool, seconds: u64) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_are_confined_to_the_namespace() {
+        let cmd = ns("rsk-a-1", &["ping", "x"]);
+        assert_eq!(cmd.get_program(), "ip");
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args, ["netns", "exec", "rsk-a-1", "ping", "x"]);
+    }
+    #[test]
+    fn tools_are_looked_up_on_the_path() {
+        assert!(tool_exists(if cfg!(windows) { "cmd.exe" } else { "sh" }));
+        assert!(!tool_exists("rsk-no-such-tool"));
+    }
+    #[test]
+    fn waiting_stops_at_success_or_at_the_limit() {
+        let start = Instant::now();
+        assert!(wait(|| true, 30));
+        assert!(!wait(|| false, 1));
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+}
