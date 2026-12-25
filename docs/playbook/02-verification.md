@@ -175,6 +175,32 @@ sudo bash /opt/myapp/current/manage.sh repair                 # 必須恢復
 
 「回報成功但實際對外監聽」這類問題，只有實機注入看得出來。
 
+## 驗證拒絕路徑時不要動真實設定
+
+指紋不符要能擋下。用改錯的值跑一次，預期結束碼非 0，而且沒有留下任何主機金鑰檔。以 [01-deployment.md](01-deployment.md) 的 `deploy.bat` 為例，把複本的 `FP` 改成錯的：
+
+```bat
+copy deploy.bat deploy_wrongpin.bat
+rem edit FP in deploy_wrongpin.bat, then:
+deploy_wrongpin.bat
+echo rc=%errorlevel%
+if exist known_hosts_deploy echo FAIL: host key file left behind
+del deploy_wrongpin.bat
+```
+
+如果工具把狀態存在使用者目錄，用暫存目錄啟動它，真實設定就不會被覆寫：
+
+```bat
+set "LOCALAPPDATA=%TEMP%\isolated-profile"
+rem run the enroll command with a wrong fingerprint in this window, then close it
+```
+
+私鑰權限應該只有目前使用者：
+
+```bat
+icacls "%USERPROFILE%\.ssh\id_ed25519"
+```
+
 ## 回報
 
 - 記錄候選 commit、環境版本、產出物 SHA-256：

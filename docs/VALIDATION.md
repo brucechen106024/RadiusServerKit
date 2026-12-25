@@ -32,7 +32,7 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 - Reboot: the VM booted at 04:20 on 2026-12-25, after that deploy. All four units were active and enabled, listeners loopback only, and HTTPS answered 401 without a login. Labs were not rerun after the reboot.
 - Tunnel login: after the reboot the owner opened the remote WebUI through the SSH tunnel and logged in. It showed version 0.2.0-alpha.1, four services active, the lab tools available and the run history. Whether the certificate fingerprint was compared was not reported; the certificate is not installed as trusted.
 - The run history has no time column and is not in time order.
-- Local WebUI and Studio: only `status` was run. Product-path labs were not run at this candidate.
+- Local WebUI and Studio: only `status` was run. Product-path labs: on 2026-12-25 the owner ran `radius.bat lab-direct` and `lab-wired` with `--confirm --interactive`, after the reboot: direct 5 of 5 (run `63301437c9bc`), wired 12 of 12 (run `21da2773c457`).
 - Initial admin password: not reset; the initial password file is still present.
 - Stored lab sudo password used by the local test helper: not removed (owner instruction).
 - Lab: one client, a namespace ICMP gate, not a switch port, bridge or VLAN. Direct EAP-TLS is positive only. `packet_evidence` checks that EAPOL, Access-Accept, Access-Reject and ICMP request and reply are present, not their order or attribution.
