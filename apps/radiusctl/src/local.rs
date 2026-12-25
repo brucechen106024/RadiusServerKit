@@ -187,6 +187,9 @@ mod tests {
     /// Succeeds, fails, errors or panics by the action asked for.
     const BACKEND: Backend = Backend {
         profile: PROFILE,
+        verify: |_| panic!("the web UI does not verify"),
+        enroll: |_| panic!("the web UI does not enroll"),
+        prompt: || panic!("the web UI has its own password field"),
         execute: |_, op, _, _, _| match op {
             Operation::Report => anyhow::bail!("no route"),
             Operation::Check => panic!("SECRETMARK"),

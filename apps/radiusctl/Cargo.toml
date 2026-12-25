@@ -12,6 +12,7 @@ rsk-deploy.workspace = true
 clap.workspace = true
 axum.workspace = true
 tokio.workspace = true
+rpassword.workspace = true
 
 [dev-dependencies]
 rsk-core = { path = "../../crates/rsk-core", features = ["test-support"] }

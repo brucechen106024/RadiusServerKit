@@ -20,6 +20,14 @@ sudo ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub
 
 VM 還原快照後，若出現 `Permission denied (publickey,password)`，是公鑰跟著不見了，重跑這一步即可。指紋不同代表不是同一套系統，回到第 1 步核對。
 
+一次完成註冊、部署和測試（任一步失敗就停）：
+
+```powershell
+.\provision.bat --confirm --host <HOST> --username <USER> --fingerprint <FINGERPRINT>
+```
+
+註冊過的主機（包括還原快照之後）只要 `.\provision.bat --confirm`。沒有主控台時，先照 4.1 設定 `SSH_ASKPASS`，再把 sudo 密碼用管線交給它，加上 `--sudo-password-stdin`。
+
 ## 3. 日常操作
 
 ```powershell

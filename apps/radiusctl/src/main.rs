@@ -1,4 +1,5 @@
 mod local;
+mod provision;
 use anyhow::{bail, Context, Result};
 use clap::Parser;
 use rsk_core::{load_profile, load_target, Operation, Outcome, SudoAuth, SudoPassword, Target};
@@ -13,7 +14,7 @@ use std::{
 #[command(version, about = "RadiusServerKit Rust deployment controller")]
 struct Cli {
     #[arg(
-        help = "connect, check, build-linux, deploy, update, status, test, lab-preflight, lab-setup, lab-direct, lab-wired, lab-wired-keep, lab-wireless, report, rollback, repair, lab-clean, reset, uninstall, tunnel, webui, verify-release"
+        help = "provision (enroll, deploy and test), connect, check, build-linux, deploy, update, status, test, lab-preflight, lab-setup, lab-direct, lab-wired, lab-wired-keep, lab-wireless, report, rollback, repair, lab-clean, reset, uninstall, tunnel, webui, verify-release"
     )]
     action: String,
     #[arg(long)]
@@ -54,10 +55,19 @@ type Execute = fn(Target, Operation, &Path, bool, SudoAuth) -> Result<Outcome>;
 struct Backend {
     /// The enrolled target for a role.
     profile: fn(bool) -> Result<Target>,
+    /// Checks that the built Linux files match the source.
+    verify: fn(&Path) -> Result<()>,
+    /// Enrolls the deployment target.
+    enroll: fn(Target) -> Result<()>,
+    /// Asks for the sudo password on the terminal without showing it.
+    prompt: fn() -> Result<SudoPassword>,
     execute: Execute,
 }
 const BACKEND: Backend = Backend {
     profile: load_profile,
+    verify: rsk_deploy::verify_local_release,
+    enroll: |target| Ssh::new(target)?.enroll(false),
+    prompt: || SudoPassword::new(rpassword::prompt_password("sudo password: ")?.into_bytes()),
     execute: rsk_deploy::run_operation,
 };
 
@@ -142,6 +152,41 @@ async fn run_with(
             Ssh::new(target)?.enroll(cli.build_host)?;
             println!("SSH key enrolled and verified.");
             Ok(0)
+        }
+        "provision" => {
+            if cli.build_host {
+                bail!("provision installs the deployment target only");
+            }
+            if !cli.confirm {
+                bail!("Explicit confirmation required: provision");
+            }
+            let target = match (cli.host, cli.username, cli.fingerprint) {
+                (None, None, None) => (backend.profile)(false)?,
+                (host, username, fingerprint) => Target {
+                    host: host.context("--host required")?,
+                    username: username.context("--username required")?,
+                    port: cli.port,
+                    fingerprint: fingerprint.context("--fingerprint required")?,
+                },
+            };
+            let auth = if !cli.sudo_password_stdin
+                && !cli.interactive
+                && stdin_is_terminal
+                && stdout_is_terminal
+            {
+                SudoAuth::Password((backend.prompt)()?)
+            } else {
+                cli_auth(
+                    Operation::Deploy,
+                    true,
+                    cli.interactive,
+                    cli.sudo_password_stdin,
+                    stdin_is_terminal,
+                    stdout_is_terminal,
+                    stdin,
+                )?
+            };
+            provision::run(backend, &cli.project, target, auth)
         }
         "webui" => {
             local::start(cli.project).await?;
@@ -291,6 +336,9 @@ mod tests {
         let cli = Cli::try_parse_from(["radiusctl"].iter().chain(args)).unwrap();
         let backend = Backend {
             profile: PROFILES,
+            verify: |_| panic!("nothing may be verified"),
+            enroll: |_| panic!("nothing may be enrolled"),
+            prompt: || panic!("nothing may be asked"),
             execute,
         };
         run_with(cli, backend, MustNotRead, false, false).await
@@ -357,5 +405,54 @@ mod tests {
         for action in ["status", "repair", "build-linux"] {
             assert!(!handled_locally(action), "{action}");
         }
+    }
+
+    /// Records what provision reached; the failing step ends the run before anything else.
+    async fn provision(args: &[&str], stdin: &[u8], terminal: bool) -> String {
+        let backend = Backend {
+            profile: PROFILES,
+            verify: |_| Ok(()),
+            enroll: |target| bail!("enroll {} {}", target.host, target.username),
+            prompt: || bail!("asked"),
+            execute: NEVER,
+        };
+        let cli = Cli::try_parse_from(["radiusctl", "provision"].iter().chain(args)).unwrap();
+        match run_with(cli, backend, stdin, terminal, terminal).await {
+            Ok(code) => format!("exit {code}"),
+            Err(error) => error.to_string(),
+        }
+    }
+    #[tokio::test]
+    async fn provision_uses_the_given_host_or_the_saved_one() {
+        let saved = provision(&["--confirm"], b"", false).await;
+        assert_eq!(saved, "enroll 192.0.2.1 nobody");
+        let given = [
+            "--confirm",
+            "--host",
+            "192.0.2.7",
+            "--username",
+            "other",
+            "--fingerprint",
+            "SHA256:x",
+        ];
+        assert_eq!(
+            provision(&given, b"", false).await,
+            "enroll 192.0.2.7 other"
+        );
+        let partial = provision(&["--confirm", "--host", "192.0.2.7"], b"", false).await;
+        assert!(partial.contains("--username required"), "{partial}");
+    }
+    #[tokio::test]
+    async fn provision_is_refused_without_confirmation_or_with_a_typed_password_flag() {
+        let unconfirmed = provision(&[], b"", false).await;
+        assert!(unconfirmed.contains("confirmation"), "{unconfirmed}");
+        let typed = provision(&["--confirm", "--sudo-password-stdin"], b"pw\n", true).await;
+        assert!(typed.contains("piped"), "{typed}");
+        let build = provision(&["--confirm", "--build-host"], b"", false).await;
+        assert!(build.contains("deployment target"), "{build}");
+    }
+    #[tokio::test]
+    async fn provision_in_a_terminal_asks_for_the_password_before_it_starts() {
+        assert_eq!(provision(&["--confirm"], b"", true).await, "asked");
     }
 }

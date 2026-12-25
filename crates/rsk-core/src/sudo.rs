@@ -69,6 +69,17 @@ pub enum SudoAuth {
 }
 
 impl SudoAuth {
+    /// The same authorization for one step of a longer run. The password type has no Clone, so
+    /// this is the only place a second copy is made, and it is wiped the same way.
+    pub fn for_step(&self, op: Operation) -> Self {
+        match self {
+            Self::Password(secret) if op.privileged() => {
+                Self::Password(SudoPassword(Zeroizing::new(secret.0.to_vec())))
+            }
+            Self::Interactive => Self::Interactive,
+            _ => Self::NonInteractive,
+        }
+    }
     /// For a UI password field: nothing is sent when the field is empty or sudo is not needed.
     pub fn from_field(op: Operation, field: String) -> Result<Self> {
         let field = Zeroizing::new(field.into_bytes());
@@ -146,5 +157,23 @@ mod tests {
     fn redact_replaces_the_password() {
         let secret = password("hunter2-long").unwrap();
         assert_eq!(secret.redact("x hunter2-long y"), "x [redacted] y");
+    }
+    #[test]
+    fn one_password_serves_every_step_that_uses_sudo_and_no_other() {
+        let auth = SudoAuth::Password(SudoPassword::new(b"pw".to_vec()).unwrap());
+        for op in [Operation::Deploy, Operation::Test] {
+            let SudoAuth::Password(copy) = auth.for_step(op) else {
+                panic!("{op:?} needs the password");
+            };
+            assert_eq!(*copy.line(), b"pw\n");
+        }
+        assert!(matches!(
+            auth.for_step(Operation::Status),
+            SudoAuth::NonInteractive
+        ));
+        assert!(matches!(
+            SudoAuth::Interactive.for_step(Operation::Deploy),
+            SudoAuth::Interactive
+        ));
     }
 }

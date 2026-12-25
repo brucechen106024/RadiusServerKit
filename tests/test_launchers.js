@@ -77,7 +77,7 @@ function project({tools = ["cargo", "rustc", "ssh", "ssh-keygen", "ssh-keyscan",
 // Each of these is radiusctl with a fixed action.
 const actions = {connect:"connect", deploy:"deploy", status:"status", test:"test", update:"update",
     rollback:"rollback", repair:"repair", reset:"reset", uninstall:"uninstall", open_webui:"webui",
-    open_studio:"webui"};
+    open_studio:"webui", provision:"provision"};
 const others = ["radius", "bootstrap", "build_release", "verify", "accept_remote", "package_product", "package_source"];
 assert.deepEqual(launchers.map(name => name.slice(0, -4)).sort(), [...Object.keys(actions), ...others].sort(),
     "a launcher was added or removed without its test");

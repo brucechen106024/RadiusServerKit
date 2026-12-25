@@ -53,6 +53,12 @@ The first connection uses OpenSSH console prompt. A dedicated per-target Ed25519
 
 Windows PowerShell may alter non-ASCII characters in piped text. Privileged remote commands give up after 1900 s; the remote state is then unknown.
 
+**One command.** `provision.bat` checks the built files, enrolls the deployment host, runs `check`, deploys, checks `status`, installs the lab tools, runs the direct and wired tests and checks `status` again. It stops at the first failure.
+
+    provision.bat --confirm --host DEPLOY_HOST_IP --username ubuntu --fingerprint SHA256:VERIFIED_DEPLOY_FINGERPRINT
+
+After a host was enrolled once, `provision.bat --confirm` is enough, also after restoring its VM snapshot. A terminal asks for the sudo password once; OpenSSH asks for the login password only when the key is not yet accepted. It needs the Linux files from `build_release.bat --all` and does not build them.
+
 To rebuild both Windows and Linux after enrollment:
 
     build_release.bat --all
