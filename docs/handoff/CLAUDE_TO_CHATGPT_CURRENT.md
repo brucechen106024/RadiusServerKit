@@ -3,7 +3,7 @@
     Project: RadiusServerKit
     Candidate version / branch: 0.2.0-alpha.1 / rust-migration (not pushed); alpha.2 not declared
     Original base SHA: 5fa0fc3 (imported Rust source; did not compile)
-    Candidate code SHA: 81aedb2 (documentation commits follow it)
+    Candidate code SHA: 2ec08c0
     Worktree dirty: no
     Scope: RadiusServerKit only
     Date / agent: 2026-12-25 / Claude Code
@@ -40,6 +40,20 @@ F4 security tests (unit): expected pin, wrong pin, no candidate, comment-only ou
 
 F6-F9, S1 and the new lab cases are new since your review and have not been reviewed.
 
+## Review of 5fa0fc3..975a564 (Claude subagent) and fixes
+| ID | Finding | Resolution |
+|---|---|---|
+| I1 | logoff, untrusted-certificate and RADIUS-down data-plane cases could not fail | gate follows the authenticator |
+| M1 | unreachable host reported as fingerprint mismatch | separate error with ssh stderr |
+| M2 | any EAP failure, or a dead hostapd, passed a negative case | require unknown CA in `radius.log` and a live hostapd |
+| M3 | lab secret in `eapol_test` argv | accepted, recorded in VALIDATION |
+| M4 | non-loopback failure left the unit enabled | `disable --now`, remedy printed. `current` still points at the new release on that path |
+| M5 | ARM64 accepted | build, deploy and install require x86_64 |
+| M6 | `config/target.json` could be packaged | excluded |
+| F5 | PATH fallback for OpenSSH | missing System32 tool is now an error |
+
+No second review of these fixes was made.
+
 ## Gates
 | Gate | Result |
 |---|---|
@@ -61,8 +75,8 @@ Evidence, versions, limits and artifact SHA-256 are in `docs/VALIDATION.md`.
 None. The owner approved installing `eapoltest` on the VM; direct EAP-TLS then passed.
 
 ## Next proposed changes
-1. Make a missing System32 OpenSSH tool an explicit error (F5).
-2. Decide whether `scripts/install.sh` should install `eapoltest` (`rsk-lab` reports BLOCKED without it).
+1. Redeploy the reviewed candidate and repeat R3 and the direct lab.
+2. Decide whether `scripts/install.sh` should install `eapoltest`.
 
 ## PROPOSED (nothing implemented)
 - P-2: let `radiusctl deploy` read the sudo password from stdin for unattended runs. Storing it in a file is not proposed for the product.
