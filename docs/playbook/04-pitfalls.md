@@ -6,6 +6,7 @@
 |---|---|---|
 | 健康檢查通過，但服務其實沒起來 | 檢查得太早，沒有任何埠可比對 | 先等埠出現，再檢查綁定位址 |
 | rollback / repair 回報成功，服務卻對外監聽 | 只做 `systemctl restart`，沒有沿用安裝時的檢查 | 三個動作共用同一套健康檢查 |
+| 執行 `deploy.bat` 出現 `Explicit confirmation required: deploy` | 改系統的動作要 `--confirm`；需要輸入 sudo 密碼還要 `--interactive` | `deploy.bat --confirm --interactive`。給使用者的步驟一律寫完整指令 |
 | 安裝失敗後 `previous` 指到壞版本或遺失 | 太早更新 symlink | 通過全部檢查才更新 `previous` |
 | 失敗的首次安裝變成回滾目標 | 沒有區分版本是否驗過 | `.unverified` 標記 |
 | 被 signal 中斷時沒有還原 | `EXIT` trap 裡的 `$?` 不可靠 | 用成功旗標 |
