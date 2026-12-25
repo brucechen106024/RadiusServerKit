@@ -134,24 +134,15 @@ impl Ssh {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use rsk_core::{
-        testing::{target, TempDir},
-        Target,
-    };
+    use crate::client::tests::ssh;
+    use rsk_core::testing::TempDir;
 
     #[test]
     fn unreachable_host_is_not_reported_as_a_pin_mismatch() {
         let dir = TempDir::new().unwrap();
         // Nothing listens on port 1.
-        let ssh = Ssh {
-            target: Target {
-                host: "127.0.0.1".into(),
-                port: 1,
-                ..target()
-            },
-            dir: dir.path().to_path_buf(),
-        };
+        let mut ssh = ssh(&dir, "127.0.0.1");
+        ssh.target.port = 1;
         let result = ssh.probe_host_key();
         let error = result.expect_err("no host key was read").to_string();
         assert!(error.contains("Could not read the SSH host key"), "{error}");

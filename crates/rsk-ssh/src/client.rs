@@ -190,11 +190,12 @@ impl Ssh {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use rsk_core::testing::{target, TempDir};
 
-    fn ssh(dir: &TempDir, host: &str) -> Ssh {
+    /// A profile whose state lives in `dir`, for tests of every module.
+    pub(crate) fn ssh(dir: &TempDir, host: &str) -> Ssh {
         Ssh {
             target: Target {
                 host: host.into(),

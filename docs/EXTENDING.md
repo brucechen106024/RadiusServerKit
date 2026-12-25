@@ -31,6 +31,6 @@
 
 ## 每個區塊都要有測試
 
-`tests/test_run_blocks.js` 會擋下任何有函式卻沒有測試的模組，以及 `webui/js/`、`scripts/lib/` 中沒有同名測試的檔案。進入點用 `crate::main`／`crate::lib`。
+`tests/test_runner.js` 會擋下任何有函式卻沒有測試的模組，以及 `webui/js/`、`scripts/lib/` 中沒有同名測試的檔案。進入點用 `crate::main`／`crate::lib`。
 
 單元測試證明的是判斷邏輯；`openssl`、`ip`、`ssh` 實際執行的結果仍要靠 Linux 腳本測試和實機實驗。

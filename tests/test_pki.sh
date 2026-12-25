@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-set -euo pipefail
+. "$(dirname "$0")/support/shell.sh"
 umask 077
 HELPER="$(realpath "${1:-target/release/rsk-helper}")"
-TMP="$(mktemp -d)"
-trap 'rm -rf -- "$TMP"' EXIT
 CA="$TMP/ca"
 verify() { "$HELPER" pki-verify "$CA/issued/$1.pem" "$CA/ca.pem" sslclient "$CA/ca.crl.pem"; }
-fail() { echo "FAIL: $1"; exit 1; }
 "$HELPER" pki-init-ca "$CA" Test-CA
 # camera02 is never revoked: it shows that the CRL itself still works.
 for id in camera01 camera02; do

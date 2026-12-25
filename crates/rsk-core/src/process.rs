@@ -80,7 +80,7 @@ mod tests {
     use std::time::Instant;
 
     #[test]
-    fn deadline_returns_output() {
+    fn output_is_returned_when_the_child_finishes_in_time() {
         let mut cmd = shell("findstr .", "cat");
         let out = capture_deadline(&mut cmd, b"hello\n", Duration::from_secs(20)).unwrap();
         assert_eq!((out.exit_code, out.stdout.trim()), (0, "hello"));

@@ -69,10 +69,10 @@ function plan(argv, {linux, hasLinuxTarget}) {
         ["rust", "cargo", ["test", "--locked", "--workspace"], ""],
         ["linux-typecheck", "cargo", ["check", "--locked", "--workspace", "--all-targets", "--target", linuxTarget],
             linux ? "covered by rust" : hasLinuxTarget ? "" : "rustup target add " + linuxTarget],
-        ["runner", node, ["tests/test_run_blocks.js"], ""],
+        ["runner", node, ["tests/test_runner.js"], ""],
         ...webui,
         ["shell", "bash", ["tests/shell/run.sh"], needsLinux],
-        ["manage-baseline", "bash", ["tests/test_manage_baseline.sh"], needsLinux],
+        ["manage-dispatch", "bash", ["tests/test_manage_dispatch.sh"], needsLinux],
         ["helper-build", "cargo", ["build", "--locked", "-p", "rsk-helper", "--target-dir", "target"], needsLinux],
         ["pki", "bash", ["tests/test_pki.sh", "target/debug/rsk-helper"], needsLinux],
     ]};

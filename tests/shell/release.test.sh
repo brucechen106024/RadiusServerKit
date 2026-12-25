@@ -2,10 +2,8 @@
 lib health release
 record systemctl freeradius nginx
 listen 127.0.0.1:1812
-one="$BASE/releases/one" two="$BASE/releases/two"
-fake_release "$one"; fake_release "$two"
+two_releases
 both(){ ln -sfn "$two" "$BASE/current"; ln -sfn "$one" "$BASE/previous"; }
-points(){ [[ "$(readlink -f "$BASE/$1")" == "$(readlink -f "$2")" ]] || fail "$1 is not ${2##*/}"; }
 
 both; expect_status 0 rollback_release; points current "$one"; points previous "$two"
 both; touch "$two/.unverified"; expect_status 0 rollback_release; points current "$one"

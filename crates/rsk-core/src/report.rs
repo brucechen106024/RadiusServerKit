@@ -41,7 +41,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn blocked_is_not_pass() {
+    fn a_report_without_cases_is_blocked() {
         assert_eq!(aggregate(&[]), Status::Blocked);
     }
     #[test]

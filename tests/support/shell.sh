@@ -34,6 +34,9 @@ fake_release(){
     printf '#!/bin/sh\n' > "$1/bin/rsk-helper"; cp "$1/bin/rsk-helper" "$1/bin/rsk-server"
     chmod +x "$1/bin/rsk-helper" "$1/bin/rsk-server"
 }
+# Two installed releases, and where `current` or `previous` points.
+two_releases(){ one="$BASE/releases/one" two="$BASE/releases/two"; fake_release "$one"; fake_release "$two"; }
+points(){ [[ "$(readlink -f "$BASE/$1")" == "$(readlink -f "$2")" ]] || fail "$1 is not ${2##*/}"; }
 # What the daemon listens on, as `ss -H -lun` prints it.
 listen(){ printf '%s\n' "$@" > "$TMP/listen"; ss(){ awk '{print "udp UNCONN 0 0 " $1}' "$TMP/listen" | awk '{print $2, $3, $4, $5}'; }; }
 sleep(){ :; }

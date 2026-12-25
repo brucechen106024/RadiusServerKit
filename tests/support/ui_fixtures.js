@@ -25,10 +25,31 @@ const controllerConfig = {
 // The wording differs from the server's on purpose: the UI must go by the code.
 const staleTarget = {code:"target_changed", error:"Profile no longer matches"};
 
+/** The controller's job API: set `state`, `stale` or `down`; `posts` records what was sent. */
+function jobApi() {
+    const api = {job:{state:"idle"}, stale:false, down:false, posts:[],
+        handle(method, body) {
+            if (method === "POST") {
+                api.posts.push(JSON.parse(body));
+                if (api.stale) return [409, staleTarget];
+                api.job = {state:"running"};
+                return [202, api.job];
+            }
+            return api.down ? [503, {}] : [200, api.job];
+        }};
+    return api;
+}
+const serverStatus = {version:"fixture", mode:"Authenticated HTTPS tunnel",
+    services:{"rsk-radius":"active", mariadb:"inactive"}, capabilities:{tools:{hostapd:true, eapoltest:false}},
+    limitations:["Read-only"]};
+// The detail holds markup: the page must show it as text.
+const serverReports = [{run_id:"0123456789ab", mode:"wired", status:"PASS",
+    cases:[{name:"fixture", detail:"<img src=x onerror=alert(1)>"}]}];
+
 // Same substitution as rsk-core::ui.
 const renderPage = config => source("index.html")
     .replace("__RSK_STYLE__", source("styles.css"))
     .replace("__RSK_SCRIPT__", scripts())
     .replace("__RSK_CONFIG__", JSON.stringify(config).replaceAll("<", "\\u003c"));
 
-module.exports = {source, scripts, bundled, build, deploy, controllerConfig, staleTarget, renderPage};
+module.exports = {source, scripts, bundled, build, deploy, controllerConfig, staleTarget, jobApi, serverStatus, serverReports, renderPage};

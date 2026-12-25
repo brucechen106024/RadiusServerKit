@@ -4,8 +4,9 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const http = require("node:http");
 const { chromium } = require("playwright");
-const {build, deploy, controllerConfig:config, staleTarget, renderPage:render} = require("./support/ui_fixtures");
-let mode = "controller", job = {state:"idle"}, stale = false, posts = [], requests = [], serverBad = false;
+const {build, deploy, controllerConfig:config, jobApi, serverStatus, serverReports, renderPage:render} = require("./support/ui_fixtures");
+let mode = "controller", requests = [], serverBad = false;
+const api = jobApi(), posts = api.posts;
 const server = http.createServer(async (req,res) => {
     requests.push([req.method,req.url]);
     const reply = (status,payload,type="application/json") => {
@@ -15,20 +16,13 @@ const server = http.createServer(async (req,res) => {
     if (req.url === "/") return reply(200,render(mode==="controller"?config:{mode:"server",version:"fixture"}),"text/html");
     if (mode==="controller" && req.url==="/api/job") {
         assert.equal(req.headers["x-rsk-token"],config.token);
-        if (req.method==="GET") return reply(200,job);
-        if (req.method==="POST") {
-            const parts=[];
-            for await (const chunk of req) parts.push(chunk);
-            const data=JSON.parse(Buffer.concat(parts));
-            posts.push(data);
-            if(stale)return reply(409,staleTarget);
-            job={state:"running"};
-            return reply(202,job);
-        }
+        const parts=[];
+        for await (const chunk of req) parts.push(chunk);
+        return reply(...api.handle(req.method,Buffer.concat(parts)));
     }
     if (mode==="server" && req.method==="GET") {
-        if(req.url==="/api/status") return serverBad?reply(503,{}):reply(200,{version:"fixture",mode:"Authenticated HTTPS tunnel",services:{"rsk-radius":"active",mariadb:"inactive"},capabilities:{tools:{hostapd:true,eapoltest:false}},limitations:["Read-only"]});
-        if(req.url==="/api/reports") return reply(200,[{run_id:"0123456789ab",mode:"wired",status:"PASS",cases:[{name:"fixture",detail:"<img src=x onerror=alert(1)>"}]}]);
+        if(req.url==="/api/status") return reply(serverBad?503:200,serverStatus);
+        if(req.url==="/api/reports") return reply(200,serverReports);
     }
     return reply(404,{error:"not found"});
 });
@@ -55,7 +49,7 @@ const server = http.createServer(async (req,res) => {
         assert.deepEqual(posts[0].reviewed_target,build);
         assert.equal(posts[0].sudo_password,"");
         assert.equal(await loc("action").isDisabled(),true);
-        job={state:"done",result:{exit_code:0,stdout:"fixture",stderr:""}};
+        api.job={state:"done",result:{exit_code:0,stdout:"fixture",stderr:""}};
         await page.waitForFunction(()=>!document.getElementById("action").disabled);
         await loc("action").selectOption("deploy");
         await loc("sudo").fill("synthetic");
@@ -66,7 +60,7 @@ const server = http.createServer(async (req,res) => {
         await loc("action").selectOption("deploy");
         await loc("sudo").fill("synthetic");
         await loc("confirm").check();
-        stale=true;
+        api.stale=true;
         await loc("start").click();
         await page.waitForFunction(()=>document.getElementById("fingerprint").textContent.includes("Profile changed"));
         assert.deepEqual(posts[1].reviewed_target,deploy);

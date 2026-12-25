@@ -82,7 +82,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn path_restrictions() {
+    fn only_paths_inside_a_staging_directory_are_accepted() {
         assert!(assert_remote_path("/tmp/rsk-stage.abCD1234/file.tar.gz").is_ok());
         for x in [
             "/etc/passwd",

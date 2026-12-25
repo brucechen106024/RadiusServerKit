@@ -84,7 +84,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn identity() {
+    fn an_identity_cannot_add_certificate_fields_with_a_newline() {
         assert!(valid_identity("camera-01"));
         assert!(!valid_identity("a\nCN=evil"));
     }

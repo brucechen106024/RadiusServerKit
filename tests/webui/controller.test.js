@@ -1,15 +1,12 @@
 const {finish} = require("../support/async");
 const assert = require("node:assert/strict");
-const {scripts, controllerConfig:config} = require("../support/ui_fixtures");
+const {scripts, controllerConfig:config, jobApi} = require("../support/ui_fixtures");
 const {page, reply, tick} = require("../support/dom");
 
 finish(async () => {
-    const posts = [];
-    const ui = page(scripts("common", "policy", "controller"), config, async (url, options) => {
-        if (options.method !== "POST") return reply(200, {state:"idle"});
-        posts.push(JSON.parse(options.body));
-        return reply(202, {state:"running"});
-    });
+    const api = jobApi(), posts = api.posts;
+    const ui = page(scripts("common", "policy", "controller"), config,
+        async (url, options) => reply(...api.handle(options.method || "GET", options.body)));
     ui.run("controller()");
     await tick();
     assert.equal(ui.id("action").children.length, config.operations.length);

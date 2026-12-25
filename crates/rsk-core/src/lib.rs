@@ -48,7 +48,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn quote() {
+    fn a_single_quote_cannot_end_a_quoted_shell_argument() {
         assert_eq!(shell_quote("a'b"), "'a'\\''b'");
     }
 }

@@ -115,30 +115,29 @@ mod tests {
     fn target(host: &str, key: char) -> Target {
         Target {
             host: host.into(),
-            username: "lab".into(),
-            port: 22,
             fingerprint: format!("SHA256:{}", key.to_string().repeat(43)),
+            ..crate::testing::target()
         }
     }
 
     #[test]
-    fn valid_target() {
+    fn an_ordinary_target_is_accepted() {
         assert!(target("192.0.2.1", 'A').validate().is_ok());
     }
     #[test]
-    fn injection_rejected() {
+    fn a_host_that_could_inject_is_refused() {
         for h in ["-oProxyCommand=x", "host;id", "a b", "host\nx", "host/x"] {
             assert!(target(h, 'A').validate().is_err());
         }
     }
     #[test]
-    fn pins_required() {
+    fn a_target_without_a_fingerprint_is_refused() {
         let mut t = target("192.0.2.1", 'A');
         t.fingerprint = "".into();
         assert!(t.validate().is_err());
     }
     #[test]
-    fn rejects_changed_host_or_pin() {
+    fn a_profile_changed_after_review_is_refused() {
         let reviewed = target("192.0.2.1", 'A');
         assert!(verify_target_snapshot(&reviewed, target("192.0.2.2", 'A')).is_err());
         assert!(verify_target_snapshot(&reviewed, target("192.0.2.1", 'B')).is_err());

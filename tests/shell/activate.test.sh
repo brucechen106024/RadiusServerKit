@@ -2,9 +2,7 @@
 lib health activate
 record systemctl
 cleanup(){ :; }
-one="$BASE/releases/one" two="$BASE/releases/two"
-fake_release "$one"; fake_release "$two"
-points(){ [[ "$(readlink -f "$BASE/$1")" == "$(readlink -f "$2")" ]] || fail "$1 is not ${2##*/}"; }
+two_releases
 running_one(){ rm -f "$BASE/current" "$BASE/previous" "$one/.unverified" "$two/.unverified"; ln -sfn "$one" "$BASE/current"; forget; }
 
 listen 127.0.0.1:1812

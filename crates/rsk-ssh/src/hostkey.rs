@@ -89,33 +89,45 @@ pub(crate) mod tests {
             listed.stdout.split_whitespace().nth(1).unwrap().to_string(),
         )
     }
-    #[test]
-    fn host_key_pinning() {
-        let temp = TempDir::new().unwrap();
-        let dir = temp.path();
-        let (good, good_fp) = key(dir, "a");
-        let (other, other_fp) = key(dir, "b");
-        let target = |fingerprint: &str| Target {
+    /// Two throwaway keys and a target pinned to the given one.
+    fn two_keys(dir: &Path) -> [(String, String); 2] {
+        [key(dir, "a"), key(dir, "b")]
+    }
+    fn pinned_to(fingerprint: &str) -> Target {
+        Target {
             host: "h".into(),
             fingerprint: fingerprint.into(),
             ..rsk_core::testing::target()
-        };
-        // Expected pin; with several offered keys only the matching one is kept.
-        assert_eq!(matching_keys(&good, &target(&good_fp)).unwrap(), good);
+        }
+    }
+
+    #[test]
+    fn only_the_offered_key_that_matches_the_pin_is_kept() {
+        let temp = TempDir::new().unwrap();
+        let [(good, good_fp), (other, _)] = two_keys(temp.path());
+        assert_eq!(matching_keys(&good, &pinned_to(&good_fp)).unwrap(), good);
         let both = format!("# banner\n{other}{good}");
-        assert_eq!(matching_keys(&both, &target(&good_fp)).unwrap(), good);
-        // Wrong pin and failed discovery are refused.
-        assert!(matching_keys(&good, &target(&other_fp)).is_err());
-        assert!(matching_keys("", &target(&good_fp)).is_err());
-        assert!(matching_keys("# no keys\n", &target(&good_fp)).is_err());
-        // A stored known_hosts that was replaced or extended is refused.
-        let known = dir.join("known_hosts");
+        assert_eq!(matching_keys(&both, &pinned_to(&good_fp)).unwrap(), good);
+    }
+    #[test]
+    fn a_wrong_pin_or_an_empty_scan_is_refused() {
+        let temp = TempDir::new().unwrap();
+        let [(good, good_fp), (_, other_fp)] = two_keys(temp.path());
+        assert!(matching_keys(&good, &pinned_to(&other_fp)).is_err());
+        assert!(matching_keys("", &pinned_to(&good_fp)).is_err());
+        assert!(matching_keys("# no keys\n", &pinned_to(&good_fp)).is_err());
+    }
+    #[test]
+    fn a_replaced_or_extended_known_hosts_is_refused() {
+        let temp = TempDir::new().unwrap();
+        let [(good, good_fp), (other, _)] = two_keys(temp.path());
+        let known = temp.path().join("known_hosts");
         fs::write(&known, &good).unwrap();
         assert!(pinned(&known, &good_fp).unwrap());
-        fs::write(&known, &other).unwrap();
-        assert!(!pinned(&known, &good_fp).unwrap());
-        fs::write(&known, format!("{good}{other}")).unwrap();
-        assert!(!pinned(&known, &good_fp).unwrap());
+        for tampered in [other.clone(), format!("{good}{other}")] {
+            fs::write(&known, tampered).unwrap();
+            assert!(!pinned(&known, &good_fp).unwrap());
+        }
     }
     #[test]
     fn the_stored_line_names_the_enrolled_host_and_port() {
