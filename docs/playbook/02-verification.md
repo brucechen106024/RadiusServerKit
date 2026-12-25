@@ -218,3 +218,4 @@ git rev-parse --short HEAD; uname -r; . /etc/os-release; echo "$PRETTY_NAME"; sh
 - 離線檢查一律走 `node tests/run.js [--browser]`（Windows 的 `verify.bat` 呼叫它）。新增檢查加在它的清單，不另寫啟動腳本。
 - WebUI 測試的假資料與頁面組裝放 `tests/support/ui_fixtures.js`，不要在各測試裡重抄。
 - `NOT_RUN` 不是通過：`manage-baseline` 與 `pki` 只在 Linux 執行。
+- Windows 的 `cargo test` 不編譯 `cfg(unix)` 程式碼。`linux-typecheck` 用 `cargo check --target x86_64-unknown-linux-gnu` 補上（需先 `rustup target add`）；它只檢查型別，不執行測試。

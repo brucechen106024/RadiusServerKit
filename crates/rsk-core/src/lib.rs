@@ -1,10 +1,8 @@
 //! Shared contracts and operation restrictions. No Python runtime.
-use anyhow::Result;
 use rand::{rngs::OsRng, RngCore};
-use sha2::{Digest, Sha256};
-use std::{fs, io::Read, path::Path};
 
 mod command;
+mod files;
 mod operation;
 mod process;
 mod report;
@@ -12,6 +10,7 @@ mod sudo;
 mod target;
 pub mod ui;
 pub use command::{capture, capture_input, Outcome};
+pub use files::{path_str, set_mode, sha256_file};
 pub use operation::Operation;
 pub use process::capture_deadline;
 pub use report::{aggregate, Case, Report, Status};
@@ -31,19 +30,6 @@ pub fn random_hex(n: usize) -> String {
     let mut buf = vec![0; n];
     OsRng.fill_bytes(&mut buf);
     hex(&buf)
-}
-pub fn sha256_file(path: &Path) -> Result<String> {
-    let mut f = fs::File::open(path)?;
-    let mut h = Sha256::new();
-    let mut b = [0u8; 65536];
-    loop {
-        let n = f.read(&mut b)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&b[..n]);
-    }
-    Ok(hex(&h.finalize()))
 }
 pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))

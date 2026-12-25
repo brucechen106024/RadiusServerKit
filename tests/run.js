@@ -6,11 +6,16 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "..");
 const linux = process.platform === "linux";
 const browser = process.argv.includes("--browser");
+// Lets a non-Linux host type-check the cfg(unix) code.
+const linuxTarget = "x86_64-unknown-linux-gnu";
+const hasLinuxTarget = linux || (spawnSync("rustup", ["target", "list", "--installed"], {encoding:"utf8"}).stdout || "").includes(linuxTarget);
 
 // [name, command, args, reason it does not run here]
 const checks = [
     ["format", "cargo", ["fmt", "--all", "--", "--check"]],
     ["rust", "cargo", ["test", "--locked", "--workspace"]],
+    ["linux-typecheck", "cargo", ["check", "--locked", "--workspace", "--all-targets", "--target", linuxTarget],
+        linux ? "covered by rust" : hasLinuxTarget ? "" : "rustup target add " + linuxTarget],
     ["ui-dom", process.execPath, ["tests/test_ui_dom.js"]],
     ["ui-browser", process.execPath, ["tests/test_ui_browser.js"], browser ? "" : "pass --browser"],
     ["manage-baseline", "bash", ["tests/test_manage_baseline.sh"], linux ? "" : "needs Linux"],

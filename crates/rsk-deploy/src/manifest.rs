@@ -1,0 +1,188 @@
+//! What a build is made of, and whether the artifacts on disk still match it.
+use anyhow::{bail, Context, Result};
+use rsk_core::sha256_file;
+use std::{collections::BTreeMap, fs, path::Path};
+
+// Hash the exact source and installer files used for this build, independent of Git.
+pub(crate) const BUILD_INPUTS: &[&str] = &[
+    "Cargo.toml",
+    "Cargo.lock",
+    "VERSION",
+    "crates",
+    "apps",
+    "webui",
+    "scripts/install.sh",
+    "scripts/manage.sh",
+];
+fn collect_files(root: &Path, relative: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
+    let path = root.join(relative);
+    let kind = fs::symlink_metadata(&path)
+        .with_context(|| format!("Missing build input: {}", relative.display()))?
+        .file_type();
+    if kind.is_dir() {
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            collect_files(root, &relative.join(entry.file_name()), files)?;
+        }
+    } else if kind.is_file() {
+        let name = relative
+            .to_str()
+            .context("Non-UTF8 build input")?
+            .replace('\\', "/");
+        files.insert(name, sha256_file(&path)?);
+    } else {
+        bail!("Unsupported build input: {}", relative.display());
+    }
+    Ok(())
+}
+pub(crate) fn source_files(root: &Path) -> Result<BTreeMap<String, String>> {
+    let mut files = BTreeMap::new();
+    for relative in BUILD_INPUTS {
+        collect_files(root, Path::new(relative), &mut files)?;
+    }
+    Ok(files)
+}
+pub(crate) fn supported_arch(arch: &str) -> Result<()> {
+    if arch != "x86_64" {
+        bail!("Unsupported Linux architecture: only x86_64 is supported");
+    }
+    Ok(())
+}
+// A source checkout must match every captured build input. A product-only ZIP
+// has no source tree, so verify its binary/lock/script set against the same manifest.
+pub(crate) fn verify_inputs(
+    project: &Path,
+    binaries: &Path,
+    arch: &str,
+) -> Result<serde_json::Value> {
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &fs::read(binaries.join("manifest.json")).context("Build Linux artifacts first")?,
+    )?;
+    if manifest["schema_version"].as_u64() != Some(2)
+        || manifest["version"].as_str() != Some(rsk_core::VERSION)
+        || manifest["arch"].as_str() != Some(arch)
+        || !manifest["source_archive_sha256"]
+            .as_str()
+            .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        || fs::read_to_string(project.join("VERSION"))?.trim() != rsk_core::VERSION
+    {
+        bail!("Artifact identity mismatch; rebuild Linux artifacts");
+    }
+    let source: BTreeMap<String, String> = serde_json::from_value(manifest["source_files"].clone())
+        .context("Invalid source manifest")?;
+    if project.join("Cargo.toml").exists()
+        || project.join("Cargo.lock").exists()
+        || project.join("crates").exists()
+        || project.join("apps").exists()
+    {
+        if source_files(project)? != source {
+            bail!("Source tree changed since Linux build; rebuild first");
+        }
+    }
+    for name in ["rsk-server", "rsk-helper", "Cargo.lock"] {
+        let hash = sha256_file(&binaries.join(name))?;
+        if manifest["sha256"][name].as_str() != Some(hash.as_str()) {
+            bail!("Artifact hash mismatch: {name}");
+        }
+        if name == "Cargo.lock" && source.get(name) != Some(&hash) {
+            bail!("Artifact Cargo.lock differs from source manifest");
+        }
+    }
+    for name in ["VERSION", "scripts/install.sh", "scripts/manage.sh"] {
+        let hash = sha256_file(&project.join(name))?;
+        if source.get(name) != Some(&hash) {
+            bail!("Release input changed: {name}");
+        }
+    }
+    Ok(manifest)
+}
+
+/// Offline product-packaging check: no SSH or sudo is needed.
+pub fn verify_local_release(project: &Path) -> Result<()> {
+    verify_inputs(project, &project.join("bin/linux/x86_64"), "x86_64")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archive::Scratch;
+    use std::path::PathBuf;
+
+    #[test]
+    fn only_x86_64_is_supported() {
+        assert!(supported_arch("x86_64").is_ok());
+        assert!(supported_arch("aarch64").is_err());
+        assert!(supported_arch("").is_err());
+    }
+
+    fn fixture(root: &Path) -> Result<PathBuf> {
+        for name in [
+            "Cargo.toml",
+            "Cargo.lock",
+            "crates/test.rs",
+            "apps/test.rs",
+            "webui/test.html",
+            "scripts/install.sh",
+            "scripts/manage.sh",
+        ] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(path, name)?;
+        }
+        fs::write(root.join("VERSION"), rsk_core::VERSION)?;
+        let source = source_files(root)?;
+        let output = root.join("bin/linux/x86_64");
+        fs::create_dir_all(&output)?;
+        fs::copy(root.join("Cargo.lock"), output.join("Cargo.lock"))?;
+        let mut hashes = BTreeMap::new();
+        for name in ["rsk-server", "rsk-helper", "Cargo.lock"] {
+            if name != "Cargo.lock" {
+                fs::write(output.join(name), name)?;
+            }
+            hashes.insert(name, sha256_file(&output.join(name))?);
+        }
+        fs::write(
+            output.join("manifest.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "schema_version":2, "arch":"x86_64", "version":rsk_core::VERSION,
+                "source_archive_sha256":"0".repeat(64), "source_files":source, "sha256":hashes
+            }))?,
+        )?;
+        Ok(output)
+    }
+
+    #[test]
+    fn rejects_changed_source_script_or_lock() -> Result<()> {
+        let tmp = Scratch::new()?;
+        let output = fixture(&tmp.0)?;
+        assert!(verify_inputs(&tmp.0, &output, "x86_64").is_ok());
+        fs::write(tmp.0.join("scripts/install.sh"), "changed")?;
+        assert!(verify_inputs(&tmp.0, &output, "x86_64").is_err());
+        fs::write(tmp.0.join("scripts/install.sh"), "scripts/install.sh")?;
+        fs::write(output.join("Cargo.lock"), "changed")?;
+        assert!(verify_inputs(&tmp.0, &output, "x86_64").is_err());
+        fs::remove_file(tmp.0.join("Cargo.lock"))?;
+        assert!(source_files(&tmp.0).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn product_without_sources_still_checks_scripts_and_binaries() -> Result<()> {
+        let tmp = Scratch::new()?;
+        let output = fixture(&tmp.0)?;
+        for name in ["Cargo.toml", "Cargo.lock"] {
+            fs::remove_file(tmp.0.join(name))?;
+        }
+        for name in ["crates", "apps", "webui"] {
+            fs::remove_dir_all(tmp.0.join(name))?;
+        }
+        assert!(verify_inputs(&tmp.0, &output, "x86_64").is_ok());
+        fs::write(tmp.0.join("scripts/manage.sh"), "changed")?;
+        assert!(verify_inputs(&tmp.0, &output, "x86_64").is_err());
+        fs::write(tmp.0.join("scripts/manage.sh"), "scripts/manage.sh")?;
+        fs::write(output.join("rsk-helper"), "changed")?;
+        assert!(verify_inputs(&tmp.0, &output, "x86_64").is_err());
+        Ok(())
+    }
+}
