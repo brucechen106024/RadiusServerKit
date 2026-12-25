@@ -1,12 +1,12 @@
 use anyhow::Result;
 use axum::{
-    extract::State,
+    extract::{rejection::JsonRejection, DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::get,
     Json, Router,
 };
-use rsk_core::{load_profile, load_target, random_hex, Operation};
+use rsk_core::{load_profile, load_target, random_hex, Operation, SudoAuth};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -25,6 +25,8 @@ struct App {
 struct Request {
     action: String,
     confirm: bool,
+    #[serde(default)]
+    sudo_password: Option<String>,
 }
 fn same_host(h: &HeaderMap, app: &App) -> bool {
     h.get("host").and_then(|v| v.to_str().ok()) == Some(app.host.as_str())
@@ -62,7 +64,7 @@ async fn status(State(app): State<App>, headers: HeaderMap) -> Response {
 async fn start_job(
     State(app): State<App>,
     headers: HeaderMap,
-    Json(req): Json<Request>,
+    body: Result<Json<Request>, JsonRejection>,
 ) -> Response {
     if !authenticated(&headers, &app)
         || headers.get("origin").and_then(|v| v.to_str().ok())
@@ -70,6 +72,14 @@ async fn start_job(
     {
         return err(StatusCode::FORBIDDEN, "Invalid origin or token");
     }
+    // The parser's own message can quote the body, which may hold the password.
+    let req = match body {
+        Ok(Json(req)) => req,
+        Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return err(StatusCode::PAYLOAD_TOO_LARGE, "Request too large")
+        }
+        Err(_) => return err(StatusCode::BAD_REQUEST, "Invalid request"),
+    };
     let op = match Operation::parse(&req.action) {
         Ok(o) => o,
         Err(_) => return err(StatusCode::BAD_REQUEST, "Unknown action"),
@@ -77,6 +87,10 @@ async fn start_job(
     if op.needs_confirmation() && !req.confirm {
         return err(StatusCode::BAD_REQUEST, "Confirmation required");
     }
+    let auth = match SudoAuth::from_field(op, req.sudo_password.unwrap_or_default()) {
+        Ok(a) => a,
+        Err(_) => return err(StatusCode::BAD_REQUEST, "Invalid sudo password"),
+    };
     let target = match load_profile(op == Operation::BuildLinux) {
         Ok(t) => t,
         Err(_) => return err(StatusCode::BAD_REQUEST, "Run connect in CMD first"),
@@ -94,13 +108,7 @@ async fn start_job(
     let job = app.job.clone();
     let project = app.project.clone();
     tokio::task::spawn_blocking(move || {
-        let result = rsk_deploy::run_operation(
-            target,
-            op,
-            &project,
-            req.confirm,
-            rsk_core::SudoAuth::NonInteractive,
-        );
+        let result = rsk_deploy::run_operation(target, op, &project, req.confirm, auth);
         if let Ok(mut j) = job.lock() {
             *j = match result {
                 Ok(v) => json!({"state":if v.exit_code==0{"done"}else{"failed"},"result":v}),
@@ -109,6 +117,13 @@ async fn start_job(
         }
     });
     (StatusCode::ACCEPTED, Json(json!({"state":"running"}))).into_response()
+}
+fn router(app: App) -> Router {
+    Router::new()
+        .route("/", get(index))
+        .route("/api/job", get(status).post(start_job))
+        .layer(DefaultBodyLimit::max(4096))
+        .with_state(app)
 }
 pub async fn start(project: PathBuf) -> Result<()> {
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -119,10 +134,7 @@ pub async fn start(project: PathBuf) -> Result<()> {
         project,
         job: Arc::new(Mutex::new(json!({"state":"idle"}))),
     };
-    let routes = Router::new()
-        .route("/", get(index))
-        .route("/api/job", get(status).post(start_job))
-        .with_state(app);
+    let routes = router(app);
     let url = format!("http://{host}/");
     println!("{url}");
     #[cfg(windows)]
@@ -134,3 +146,61 @@ pub async fn start(project: PathBuf) -> Result<()> {
     axum::serve(socket, routes).await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    async fn post(token: &str, body: String) -> (u16, String) {
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("127.0.0.1:{}", socket.local_addr().unwrap().port());
+        let app = App {
+            token: "good".into(),
+            host: host.clone(),
+            project: ".".into(),
+            job: Arc::new(Mutex::new(json!({"state":"idle"}))),
+        };
+        tokio::spawn(async move { axum::serve(socket, router(app)).await });
+        let request = format!(
+            "POST /api/job HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-RSK-Token: {token}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let response = tokio::task::spawn_blocking(move || {
+            let mut stream = std::net::TcpStream::connect(host).unwrap();
+            let _ = stream.write_all(request.as_bytes());
+            let mut response = String::new();
+            let _ = stream.read_to_string(&mut response);
+            response
+        })
+        .await
+        .unwrap();
+        (response[9..12].parse().unwrap(), response)
+    }
+    const BODY: &str = r#"{"action":"repair","confirm":false,"sudo_password":"SECRETMARK"}"#;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn wrong_token_is_rejected() {
+        assert_eq!(post("bad", BODY.into()).await.0, 403);
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn password_request_still_needs_confirmation() {
+        let (status, response) = post("good", BODY.into()).await;
+        assert_eq!(status, 400);
+        assert!(response.contains("Confirmation required") && !response.contains("SECRETMARK"));
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn oversized_body_is_rejected() {
+        let body = format!(r#"{{"action":"status","confirm":false,"sudo_password":"{}"}}"#, "a".repeat(5000));
+        assert_eq!(post("good", body).await.0, 413);
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn bad_json_does_not_echo_the_body() {
+        let body = r#"{"action":"repair","confirm":"SECRETMARK"}"#;
+        let (status, response) = post("good", body.into()).await;
+        assert_eq!(status, 400);
+        assert!(!response.contains("SECRETMARK"), "{response}");
+    }
+}
+
