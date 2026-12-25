@@ -130,3 +130,12 @@ Do not represent project as fully complete until all claimed capabilities pass r
 - 網頁：未登入與錯誤密碼 401，初始密碼 200；三個服務與 MariaDB 已啟用，沒有暫存目錄或 namespace 殘留。
 - 使用既有的 Linux 產物，沒有在全新主機上建置。重開機後的狀態未驗證。
 - 觀察：FreeRADIUS 另有兩個隨機 UDP 埠聽在 `0.0.0.0` 與 `[::]`（代理用 socket，未修改）。
+
+## 2026-12-25 一鍵部署與代理埠（`279ca76`，測試 VM）
+- FreeRADIUS 代理已停用（`09d8ded`）：UDP 只剩 loopback 的 1812、1813、18120。
+- 在全新安裝的系統上裝工具鏈並建置成功；清除產品、套件與資料後重新部署通過。
+- 重開機後 `status` `Health: PASS`，認證 19 項 PASS，網頁登入正常。
+- 移除產品、套件和控制端公鑰後，`provision.bat --confirm --sudo-password-stdin` 一個指令完成（約 2.5 分鐘）：重新註冊、部署、認證測試。
+- Windows 164 項、VM 162 項 Rust 測試、shell 區塊、管理腳本分派、PKI 通過。
+- 未涵蓋：終端機的密碼提示（需要人操作）、在還原的快照上跑一鍵部署。
+
