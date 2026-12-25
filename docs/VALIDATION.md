@@ -152,3 +152,9 @@ Do not represent project as fully complete until all claimed capabilities pass r
 - C5：正式安裝只裝 RADIUS、MariaDB、nginx、apache2-utils、openssl、iproute2；`lab-setup` 不停用原本就裝好的 hostapd。只用 stub 測過，未在乾淨主機上驗收。
 - 測試：Windows `node tests/run.js` 通過；VM `cargo test --locked --workspace` 169 passed，shell 區塊 11 個、管理腳本分派、PKI 通過。
 - 部署後 `status` `Health: PASS`、`test` 19 項 PASS、`report` 6 份，沒有暫存目錄或 namespace 殘留。
+
+## 2026-12-25 C3、C5 乾淨環境驗收（`0dc89d1`，測試 VM）
+- C3：VM 還原到只有 SSH 的初始快照。第一次 `provision`（`2d37904`）在 `lab-setup` 失敗：剛開機的 Ubuntu 由 `unattended-upgrades` 佔住套件鎖，apt 結束碼 100。`0dc89d1` 讓安裝等鎖最多 600 秒。之後刻意佔住鎖 90 秒，`provision` 193 秒完成，`lab-setup` 單獨執行 92 秒完成。重跑沒有重產控制端金鑰、憑證、網頁密碼或重複加入公鑰。修正後沒有再從快照重跑一次。
+- C5：以安裝前的套件清單移除所有新增套件（不是快照還原），套件集合與初始相同。只跑 `deploy`：裝了 freeradius、nginx、MariaDB、apache2-utils；沒有 hostapd、wpasupplicant、tshark、eapoltest（nftables、tcpdump、iputils-ping 是映像原有的）。四個服務 active/enabled，RADIUS 與 HTTPS 只聽 loopback，`test` 為 BLOCKED（exit 1）。
+- 之後 `lab-setup`、`test` 19 項 PASS，沒有升級既有套件；再部署沒有移除任何套件，`Health: PASS`。
+- 網頁：未登入與錯誤密碼 401，初始密碼 200，列出 4 份報告。

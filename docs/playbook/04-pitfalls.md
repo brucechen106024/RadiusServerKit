@@ -122,3 +122,13 @@ eapol_test -c eap-tls.conf -a 127.0.0.1 -p 1812 -s "$LAB_SECRET"   # 成功時�
 | 覆蓋後近期功能消失 | 壓縮檔以舊版為基準 | 找出它的基準版本，做三方合併；不要直接覆蓋 |
 | 改寫介面後按鈕不見 | 新介面沒有移植基準之後加的功能 | 逐項對照舊頁面，並移植舊測試的斷言 |
 | `cargo --locked` 拒絕附帶的 `Cargo.lock` | lock 是手工修剪的 | 還原自己的 lock，執行 `cargo metadata` 讓 Cargo 修剪，確認版本沒變 |
+
+## 剛開機的 Ubuntu 佔住套件鎖
+
+`unattended-upgrades` 開機後會佔用 `/var/lib/dpkg/lock-frontend` 數分鐘，`apt-get` 預設直接失敗（exit 100）。安裝指令要加 `-o DPkg::Lock::Timeout=600`。在清過套件但沒重開機的機器上測不出來，要用剛還原、剛開機的系統，或自己佔住鎖重現：
+
+```bash
+sudo python3 -c 'import fcntl,time; f=open("/var/lib/dpkg/lock-frontend","w"); fcntl.lockf(f, fcntl.LOCK_EX); time.sleep(90)'
+```
+
+要把測試機退回「安裝前」的套件狀態，先存 `dpkg-query -W -f='${Package}\n' | LC_ALL=C sort`，之後只移除多出來的套件。兩份清單都要用 `LC_ALL=C` 排序再比對，移除前先 `apt-get -s purge` 模擬。
