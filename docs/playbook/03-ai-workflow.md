@@ -38,6 +38,17 @@ git diff <BASE_SHA>..<HEAD_SHA>
 
 審查之後又改的程式若沒有再審，報告要寫明。
 
+## 讓另一個代理審查（Codex CLI）
+
+給它一份只含版控檔案的副本，本機的帳密設定檔就不會被讀到：
+
+```bash
+git clone --no-hardlinks --branch <branch> <repo> /tmp/review
+cd /tmp/review && codex exec -s read-only -o review.md - < prompt.txt
+```
+
+提示中指定範圍（`git diff A B`）、需求文件、要特別檢查的失敗路徑，並要求只回報能舉出具體輸入與錯誤結果的問題。收到後逐項對原始碼核對：審查者也會看錯。把修正和反駁寫回去請它確認，最後要它明確回答是否同意部署。
+
 ## 跨 AI 交接
 
 用版控裡的檔案交接，不靠對話紀錄。範本：

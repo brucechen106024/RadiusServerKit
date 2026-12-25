@@ -1,6 +1,6 @@
 # Rust Edition v0.2.0-alpha.1 validation
 
-Updated 2026-12-25. Final candidate: `15554e0` (branch `rust-migration`), the alpha.2 review fixes. **It has not been deployed**: the VM still runs the build from `57d4f68`, and the live results below are labelled with the commit they ran on. alpha.2 is not declared.
+Updated 2026-12-25. Final candidate: `bdecee9` (branch `rust-migration`): the alpha.2 review fixes plus `status` reporting an unverified release as unhealthy. It is deployed on the lab VM. alpha.2 is not declared.
 
 ## Scope / decisions
 All self-owned application code in Rust; mature native tools retained. Windows controls the build; Linux x86_64 is compiled over SSH. Native OpenSSH/SFTP adapter. **Since 2026-12-25 the only supported build and deploy platform is Ubuntu 24.04 x86_64** (owner decision); 22.04 is deferred. Nine original functional requirements remain targets.
@@ -11,10 +11,10 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 ## Results at the final candidate
 | Gate | Result | Evidence |
 |---|---|---|
-| R1 Windows | PARTIAL | at `15554e0`: `cargo fmt --check`, 48 tests, Studio builds, release build, `verify-release`, both archives, offline WebUI target script. The new review-target flow and the password fields have not been used by hand |
-| R2 Ubuntu 24.04 build | PASS | at `15554e0`: `build_release.bat --all` with `--locked`; 46 tests on the VM; mocked status and baseline script |
-| R3 deploy | NOT_RUN at `15554e0` | last live deploy: `57d4f68`, passed. `install.sh` now requires the manifest and lockfile and `manage.sh status` / `test` changed |
-| R4 RADIUS / EAPOL / data plane | NOT_RUN at `15554e0` | last live: `57d4f68`, direct 5 of 5 (run `c157a3cedac8`), wired 12 of 12 (run `e8205a5210e2`) |
+| R1 Windows | PARTIAL | `cargo fmt --check`, 48 tests, Studio builds (at `15554e0`; no Rust change since), release build and `verify-release` at `bdecee9`. The review-target flow and the password fields have not been used by hand |
+| R2 Ubuntu 24.04 build | PASS | `build_release.bat --all` with `--locked` at `bdecee9`; 46 tests on the VM at `15554e0`; mocked status and baseline script at `bdecee9` |
+| R3 deploy | PASS, limits below | `radiusctl deploy --confirm --sudo-password-stdin` at `bdecee9`; installed manifest, binaries and scripts match the hashes below; `status` gives `Health: PASS`. Rollback, repair, failed-install recovery and reboot were checked on earlier builds |
+| R4 RADIUS / EAPOL / data plane | PASS, limits below | product CLI at `bdecee9`: direct 5 of 5 (run `0cd537daa800`), wired 12 of 12 (run `2e412f337d0c`) |
 | R5+ (multi-client, virtual wireless, SQL, Accounting, CoA, VLAN, physical NAS, full PKI, reset/purge) | NOT_IMPLEMENTED / NOT_RUN | |
 
 ## Release lifecycle
@@ -29,7 +29,7 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 - Checked offline: an extracted product archive verifies; a changed `install.sh`, lockfile or helper, or a schema 1 manifest, is rejected; the source archive can be extracted and packaged again.
 - `status` exits nonzero when a service is inactive or VERSION is missing (not a protocol health check). `test` runs direct and wired; wireless stays BLOCKED.
 - Script stubs: install 6, release links 24, rollback/repair 27 checks passed.
-- Not covered by an independent review.
+- Codex reviewed `689f3a4..15554e0` with the requesting-code-review skill: 1 Important (`status` ignored `.unverified`), fixed test-first in `bdecee9`; 1 Minor withdrawn after discussion. It read code only and then agreed to deploy. `bridge review --agent codex` was also tried and returned no review: the diff exceeded its context limit, then it blocked the smaller diff as potentially sensitive.
 
 ## sudo password input
 - Interfaces: CLI interactive (default when stdin and stdout are terminals), CLI `--sudo-password-stdin`, masked fields in the local WebUI and Studio. Nothing is stored.
@@ -57,15 +57,15 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 - `lab-wired-keep`: keys and secret are root-only; `wired.pcap` is mode 0644 inside a 0750 `root:freerad` directory.
 - FreeRADIUS opens one ephemeral UDP port on `0.0.0.0` and one on `::`. They are proxy sockets: with `proxy_requests = no` in an isolated namespace they disappear. The unit has `IPAddressDeny=any` with `IPAddressAllow=localhost`.
 
-## SHA-256 (built from `15554e0`)
+## SHA-256 (built from `bdecee9`)
     d597e9a806c1c4dc93c2a659b5188229e8b6ecf3b856f024ece7fc7287c86934  Cargo.lock
     c8742bceedf1857b04e880e1e99537d3a0c12819eafa0484b5348173cfba8aa2  radiusctl.exe
     cf412c8420780e640b655afd7a6c02d013dbb2efffa8b31d0e25c2a8eedde6f7  radiusstudio.exe
     148085f88c3be0077bdbbfa530777a80f3f1971d43ee9a86dcb435c729f24d1f  rsk-server
     a3bade43697a5b449fb9b36b49c92b8b5bdedf54c8dda88ae4751dd736088b5f  rsk-helper
-    91685926766037b654caf7a4de6d42488c62cc85e6d16f139430d09de347efc8  manifest.json
+    d15bc57b59811cb73450b9b90d3fe003a139b1a86337ac24f6f49629926c9cd7  manifest.json
     f4558657bad6e6a82874d6df92bc09f368a3a72c9116a82c0711accbc0a2a87c  scripts/install.sh
-    d7f5127969331cefe0d89c0e7791e9f1d0c60c78780e23b68e360739c74576d4  scripts/manage.sh
+    bd618349b2940eda5673ce542db4cc182a5a9a9f368708706c78fe44dad34e33  scripts/manage.sh
 
 ## Required gates
 R1: cargo fmt/check/test/build on Windows, Slint launch, both local interfaces, key protection.
