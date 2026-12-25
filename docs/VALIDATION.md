@@ -13,7 +13,7 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 |---|---|---|
 | R1 Windows | PARTIAL | `cargo fmt --check`, 18 tests, `cargo check -p radiusstudio`, release build. GUI, WebUI, pin mismatch and key ACL were last checked at `81aedb2` or earlier and not repeated |
 | R2 Ubuntu 24.04 build | PASS | `build_release.bat --all` with `--locked`; 16 tests on the VM; installed binaries and scripts match the hashes below |
-| R3 deploy | PASS, limits below | deployed with the test helper; rollback, repair and failed-install recovery checked (see below); listeners loopback only |
+| R3 deploy | PASS, limits below | deployed with the test helper and, by the owner, with `deploy.bat --confirm --interactive`; rollback, repair and failed-install recovery checked (see below); listeners loopback only |
 | R4 RADIUS / EAPOL / data plane | PASS, limits below | direct 5 of 5 and wired 12 of 12, each twice; interfaces, routes, ruleset and namespaces unchanged |
 | R5+ (multi-client, virtual wireless, SQL, Accounting, CoA, VLAN, physical NAS, full PKI, reset/purge) | NOT_IMPLEMENTED / NOT_RUN | |
 
@@ -28,7 +28,8 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 
 ## Limits
 - No VM snapshot or clone has been confirmed. Fault injection ran on the lab VM with the config restored afterwards.
-- `radiusctl deploy` / `deploy.bat`, product-path labs, final reboot, `radiusctl tunnel` login and browser trust were not run at this candidate.
+- Product path: on 2026-12-25 the owner ran `deploy.bat --confirm --interactive` over the existing install and typed the sudo password; it completed. Checked afterwards: four units active, listeners loopback only, installed binaries and scripts match the hashes below, `previous` is the release before, no `.unverified` mark.
+- Product-path labs, final reboot, `radiusctl tunnel` login and browser trust were not run at this candidate.
 - Initial admin password: not reset; the initial password file is still present.
 - Stored lab sudo password used by the local test helper: not removed (owner instruction).
 - Lab: one client, a namespace ICMP gate, not a switch port, bridge or VLAN. Direct EAP-TLS is positive only. `packet_evidence` checks that EAPOL, Access-Accept, Access-Reject and ICMP request and reply are present, not their order or attribution.

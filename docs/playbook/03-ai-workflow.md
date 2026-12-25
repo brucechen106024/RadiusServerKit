@@ -1,58 +1,111 @@
 # AI 代理協作方法
 
-## 用到的技能
+下面的做法不需要安裝任何技能檔，把提示文字貼給代理就能用。
 
-技能檔放在 `.claude/skills/`，為第三方來源；要搬到別的專案前先確認授權。
+## 除錯：先找根因
 
-| 技能 | 用途 | 這次的效果 |
-|---|---|---|
-| systematic-debugging | 沒找到根因前不修 | 回滾回報成功但仍對外監聽的問題，先重現再修 |
-| test-driven-development | 先寫失敗測試 | 回滾、中斷安裝、架構檢查的修正都有紅綠紀錄 |
-| requesting-code-review | 派獨立子代理審查，只給需求與 diff | 找出「負向案例不可能失敗」等問題 |
+```text
+遇到這個問題先不要改程式。依序：
+1. 完整讀錯誤訊息並穩定重現。
+2. 看最近的 diff 與設定變更。
+3. 在每個元件邊界蒐集輸入輸出，找出壞在哪一層。
+4. 寫下一個假設「根因是 X，因為 Y」，用最小改動驗證。
+同一問題修三次沒好，停下來和我討論架構。
+```
 
-審查者不拿開發過程的對話紀錄，才不會沿用作者的假設。**審查之後新增的修改，沒有再審就要寫明。**
+## 測試驅動
 
-另有 brainstorming、writing-plans、executing-plans、verification-before-completion，這次沒有逐一正式呼叫。
+```text
+每個功能或修正：先寫一個失敗的測試並執行給我看它為何失敗，
+再寫最少的程式讓它通過，最後跑整個專案的測試。
+看到任何紅燈都要在回報中列出，包含不是你造成的。
+```
+
+## 獨立審查
+
+開一個沒有開發對話紀錄的子代理，只給需求與 diff：
+
+```bash
+git diff <BASE_SHA>..<HEAD_SHA>
+```
+
+```text
+你是程式審查者。需求：<需求>。請審查 <BASE_SHA>..<HEAD_SHA>。
+特別檢查：失敗路徑、權限與對外暴露、不可能失敗的測試。
+只回報能舉出具體輸入與錯誤結果的問題，分 Critical / Important / Minor。
+不要修改檔案。
+```
+
+審查之後又改的程式若沒有再審，報告要寫明。
 
 ## 跨 AI 交接
 
-本專案在 Claude 與 ChatGPT 之間用檔案交接（`docs/handoff/`）：
+用版控裡的檔案交接，不靠對話紀錄。範本：
 
-- `CHATGPT_TO_CLAUDE_*.md`：審查意見與放行條件。
-- `CLAUDE_TO_CHATGPT_CURRENT.md`：現況、證據、限制、提案。
+```markdown
+# 交接：<專案> <日期>
+## 候選版本
+commit、分支、是否已 push
+## 結果
+| 關卡 | PASS / PARTIAL / NOT_RUN | 證據 |
+## 審查意見逐項回應
+| 意見 | 已修 / 未做 | 原因 |
+## 限制
+沒跑的路徑、沒驗的工具鏈
+## PROPOSED（待審查，未實作）
+## 需要人操作的項目
+```
 
-有效的做法：
-
-- 審查意見逐項回應：已修、未做、為什麼。
-- 重大架構變更記為 `PROPOSED`，不直接實作。
-- 審查意見分批（A：代理可獨立完成；B：需要人操作）。
-- 交接文件不放私鑰、密碼、NAS shared secret、SSH host private key、未清理的 PCAP、真實環境的 IP 與身分。
+交接文件不放私鑰、密碼、shared secret、未清理的 PCAP、真實環境的 IP 與身分。
 
 ## Commit 紀律
 
-- 一個階段一個 commit，訊息用 `feat:` / `fix:` / `docs:` / `test:` / `chore:`。
-- 用明確的檔名 `git add`，不用 `git add .`。
-- 不用 `reset --hard`、`clean -fd`、force push；不主動 push。
-- 在工作分支開發，不動主分支。
+```bash
+git switch -c <work-branch>
+git status --short                 # 先看清楚有什麼
+git add path/to/file               # 指名檔案，不用 git add .
+git commit -m "fix: ..."           # 一個階段一個 commit
+git log --oneline -10
+```
 
-## 授權邊界
+不用 `reset --hard`、`clean -fd`、force push；不主動 push。
 
-代理可以自己做：讀程式、改分支、跑測試、在指定的實驗 VM 部署、本機 commit。
+### `.gitignore` 建議
 
-要先問過人：push、發佈版本、解除安裝或重置、任何無法復原的 VM 操作、改變認證方式。
+```gitignore
+config/target.json
+config/targets.json
+known_hosts_deploy
+*.pcap
+*.key
+.ai-bridge/
+```
 
-不做：為了繞過問題而下放 root 權限給 Web UI、關閉 SSH 或憑證驗證。
+## 給代理的專案規則（放進 `CLAUDE.md` 或 `AGENTS.md`）
+
+```markdown
+- 可以自己做：讀程式、改工作分支、跑測試、在指定的實驗機部署、本機 commit。
+- 要先問：push、發佈、解除安裝或重置、無法復原的 VM 操作、改變認證方式。
+- 不做：為了繞過問題而下放 root 權限給 Web UI、關閉 SSH 或憑證驗證。
+- 重大架構變更記為 PROPOSED，不直接實作。
+- 給使用者的操作步驟一律寫完整指令（含必要參數）。
+- 沒跑的項目寫 NOT_RUN。
+```
 
 ## 密碼處理
 
-- 優先讓使用者在自己的終端機輸入。
-- 若代理必須代輸入，只走 stdin，不顯示、不寫進指令列或文件。
+優先讓使用者在自己的終端機輸入（`ssh -t host sudo ...`）。若由程式代送，只走 stdin：
 
 ```python
-# 密碼由 ssh stdin 交給 sudo -S；不出現在 argv 或輸出
-sudo("sudo -S -p '' bash -c " + quote(script), (password + "\n").encode())
+import getpass, shlex, subprocess
+
+host, command = "ubuntu@192.0.2.10", "id -u"
+password = getpass.getpass("sudo password: ")
+subprocess.run(
+    ["ssh", "-T", host, "sudo -S -p '' bash -c " + shlex.quote(command)],
+    input=(password + "\n").encode(),
+    check=True,
+)
 ```
 
-## 代理專案設定
-
-`CLAUDE.md`、`AGENTS.md` 放專案規則；`.gitignore` 排除本機橋接資料（例如 `.ai-bridge/`）與含帳密的設定檔。
+密碼不進 argv、環境變數、暫存檔、shell history、文件或版控。
