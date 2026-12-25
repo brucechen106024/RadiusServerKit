@@ -31,6 +31,14 @@ expect_status 0 refused; says "0.0.0.0:1812"
 called "systemctl disable --now rsk-radius" || fail "exposed RADIUS left running"
 systemctl(){ [[ "${FAIL_SERVICE:-}" != "$2" ]]; }
 
+# Nothing used to format the message may decide whether RADIUS counts as exposed.
+listen 0.0.0.0:1812 0.0.0.0:1813
+tr(){ return 1; }
+expect_status 0 radius_exposed
+unset -f tr
+listen 0.0.0.0:1812 0.0.0.0:1813
+expect_status 2 restart_checked; says "0.0.0.0:1812 0.0.0.0:1813"
+
 # Status: every service, the version, and whether the release passed its checks.
 mkdir -p "$BASE/current"; echo test-version > "$BASE/current/VERSION"
 systemctl(){ if [[ "${FAIL_SERVICE:-}" == "$2" ]]; then echo inactive; return 3; fi; echo active; }

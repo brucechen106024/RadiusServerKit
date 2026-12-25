@@ -8,18 +8,19 @@ wait_radius(){
 }
 # True when RADIUS is reachable beyond loopback; EXPOSED keeps the addresses that were seen.
 radius_exposed(){
- EXPOSED="$(listeners | grep -E ':(1812|1813)$' | grep -Ev '^(127[.]0[.]0[.]1|\[::1\]|::1):' | tr '\n' ' ')" || true
+ EXPOSED="$(listeners | grep -E ':(1812|1813)$' | grep -Ev '^(127[.]0[.]0[.]1|\[::1\]|::1):')" || true
  [[ -n $EXPOSED ]]
 }
 # Stops RADIUS first, then shows what radius_exposed saw and says what to do next ($1).
 # Returns 1 when RADIUS could not be stopped: callers run this where `set -e` may be off.
 refuse_radius(){
- local stopped=0
+ local stopped=0 seen="${EXPOSED:-}"
+ seen="${seen//$'\n'/ }"
  systemctl disable --now rsk-radius || stopped=1
  if [[ $stopped == 0 ]]; then
-  echo "FAIL: unexpected non-loopback RADIUS listener ${EXPOSED:-}; stopped and disabled managed RADIUS" >&2
+  echo "FAIL: unexpected non-loopback RADIUS listener ${seen}; stopped and disabled managed RADIUS" >&2
  else
-  echo "FAIL: unexpected non-loopback RADIUS listener ${EXPOSED:-}; could NOT stop managed RADIUS: stop rsk-radius by hand" >&2
+  echo "FAIL: unexpected non-loopback RADIUS listener ${seen}; could NOT stop managed RADIUS: stop rsk-radius by hand" >&2
  fi
  echo "Set each ipv6addr listener under $CONF/raddb to ::1, then $1." >&2
  return "$stopped"

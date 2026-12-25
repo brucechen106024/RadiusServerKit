@@ -1,6 +1,6 @@
 // Which checks tests/run.js runs for the given arguments.
 const assert = require("node:assert/strict");
-const {plan, exitCode, ranTests} = require("./support/checks");
+const {plan, exitCode, ranTests, spawnOptions} = require("./support/checks");
 
 const windows = {linux:false, hasLinuxTarget:true};
 const names = result => result.checks.filter(check => !check[3]).map(check => check[0]);
@@ -103,3 +103,9 @@ for (const args of [["webui"], ["webui::policy"], ["rsk-pki"]])
 assert.equal(ranTests("running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored"), false);
 assert.equal(ranTests("test result: ok. 0 passed;\ntest result: ok. 3 passed; 0 failed"), true);
 console.log("PASS: a block passes only when it ran");
+
+// Reading a block's output must not cut a long run off.
+const long = spawnSync(process.execPath, ["-e", 'process.stdout.write("x".repeat(8 << 20))'], spawnOptions(root, true));
+assert.equal(long.status, 0, String(long.error));
+assert.equal(long.stdout.length, 8 << 20);
+console.log("PASS: long output is read whole");

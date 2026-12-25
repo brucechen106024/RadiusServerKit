@@ -87,4 +87,8 @@ function exitCode(results, explicit) {
 /** Cargo also succeeds when a filter matches nothing. */
 const ranTests = output => /test result: ok\. [1-9]\d* passed/.test(output);
 
-module.exports = {plan, exitCode, ranTests, root, linuxTarget};
+/** A counted check's output is read back, however long it is. */
+const spawnOptions = (cwd, counted) =>
+    ({cwd, stdio:["inherit", counted ? "pipe" : "inherit", "inherit"], encoding:"utf8", maxBuffer:1 << 28});
+
+module.exports = {plan, exitCode, ranTests, spawnOptions, root, linuxTarget};

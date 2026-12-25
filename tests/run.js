@@ -1,7 +1,7 @@
 // Single entry point for every offline check. Dev-only: not part of the product runtime.
 // Usage: node tests/run.js [--browser] [webui | crate | crate::module ...]
 const {spawnSync} = require("node:child_process");
-const {plan, exitCode, ranTests, root, linuxTarget} = require("./support/checks");
+const {plan, exitCode, ranTests, spawnOptions, root, linuxTarget} = require("./support/checks");
 
 const linux = process.platform === "linux";
 // Lets a non-Linux host type-check the cfg(unix) code.
@@ -20,8 +20,7 @@ const results = checks.map(([name, command, args, skip]) => {
     console.log("\n== " + name);
     // A block asked for by name must show that tests ran, so its output is read.
     const counted = explicit && command === "cargo";
-    const {status, stdout, error:failure} = spawnSync(command, args,
-        {cwd:root, stdio:["inherit", counted ? "pipe" : "inherit", "inherit"], encoding:"utf8"});
+    const {status, stdout, error:failure} = spawnSync(command, args, spawnOptions(root, counted));
     if (counted) process.stdout.write(stdout || "");
     if (status === 0) return counted && !ranTests(stdout) ? [name, "NOT_RUN", "no test ran"] : [name, "PASS", ""];
     failed.add(name);
