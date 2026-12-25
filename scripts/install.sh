@@ -138,11 +138,22 @@ UNIT
 nginx -t -c "$CONF/nginx.conf"
 freeradius -XC -d "$CONF/raddb" >/dev/null
 old="$(readlink -f "$BASE/current" || true)"
-if [[ -n "$old" && -d "$old" && "$old" != "$BASE/current" ]]; then ln -sfn "$old" "$BASE/previous"; fi
+has_old(){ [[ -n "$old" && -d "$old" && "$old" != "$BASE/current" ]]; }
+units=(rsk-radius rsk-web rsk-nginx)
+# Every failure exit after the switch goes back to the release that was running.
+on_exit(){
+    local rc=$?
+    if [[ $rc != 0 ]] && has_old; then
+        ln -sfn "$old" "$BASE/current"
+        systemctl restart "${units[@]}" || true
+    fi
+    cleanup
+}
+trap on_exit EXIT
 ln -sfn "$release" "$BASE/current"
 systemctl daemon-reload
 if ! systemctl enable --now rsk-radius rsk-web rsk-nginx || ! systemctl restart rsk-radius rsk-web rsk-nginx; then
-    if [[ -n "$old" && -d "$old" && "$old" != "$BASE/current" ]]; then ln -sfn "$old" "$BASE/current";systemctl restart rsk-radius rsk-web rsk-nginx || true;else systemctl stop rsk-radius rsk-web rsk-nginx || true;fi
+    if ! has_old; then systemctl stop rsk-radius rsk-web rsk-nginx || true; fi
     echo "FAIL: service startup failed; check journalctl";exit 1
 fi
 for unit in rsk-radius rsk-web rsk-nginx mariadb; do systemctl is-active "$unit"; done
@@ -151,10 +162,13 @@ for _ in $(seq 30); do ss -H -lun | awk '{print $4}' | grep -q ':1812$' && break
 if ! ss -H -lun | awk '{print $4}' | grep -q ':1812$'; then echo "FAIL: RADIUS is not listening on 1812" >&2; exit 1; fi
 if ss -H -lun | awk '{print $4}' | grep -E ':(1812|1813)$' | grep -Ev '^(127[.]0[.]0[.]1|\[::1\]|::1):'; then
     systemctl disable --now rsk-radius
+    units=(rsk-web rsk-nginx) # The listener config is shared by all releases: keep RADIUS off.
     echo "FAIL: unexpected non-loopback RADIUS listener; stopped and disabled managed RADIUS" >&2
     echo "Set each ipv6addr listener under /etc/radiusserverkit/raddb to ::1, then deploy again." >&2
     exit 1
 fi
+# previous is the rollback target, so it only moves once the new release has passed every check.
+if has_old; then ln -sfn "$old" "$BASE/previous"; fi
 echo "Installation completed. Production RADIUS and HTTPS bind loopback only. Physical NAS, SQL integration and external HTTPS exposure require explicit configuration."
 echo "Read initial admin password using sudo cat /etc/radiusserverkit/admin-initial-password, then change with sudo htpasswd /etc/radiusserverkit/web.htpasswd admin"
 echo "SSH tunnel: ssh -L 8443:127.0.0.1:443 user@host; browse https://localhost:8443 after verifying certificate."
