@@ -1,11 +1,11 @@
 mod local;
 use anyhow::{bail, Context, Result};
 use clap::Parser;
-use rsk_core::{load_profile, load_target, Operation, SudoAuth, SudoPassword, Target};
+use rsk_core::{load_profile, load_target, Operation, Outcome, SudoAuth, SudoPassword, Target};
 use rsk_ssh::Ssh;
 use std::{
     io::{IsTerminal, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
@@ -47,9 +47,32 @@ struct Cli {
     #[arg(long, default_value_t = 8443)]
     local_port: u16,
 }
+/// Runs one fixed operation; `rsk_deploy::run_operation` outside tests.
+type Execute = fn(Target, Operation, &Path, bool, SudoAuth) -> Result<Outcome>;
+/// What reaches the saved profiles and the remote hosts, for the CLI and the local WebUI.
+#[derive(Clone, Copy)]
+struct Backend {
+    /// The enrolled target for a role.
+    profile: fn(bool) -> Result<Target>,
+    execute: Execute,
+}
+const BACKEND: Backend = Backend {
+    profile: load_profile,
+    execute: rsk_deploy::run_operation,
+};
+
 #[tokio::main]
 async fn main() -> ExitCode {
-    match run(Cli::parse()).await {
+    let stdin = std::io::stdin();
+    let stdin_is_terminal = stdin.is_terminal();
+    let run = run_with(
+        Cli::parse(),
+        BACKEND,
+        stdin,
+        stdin_is_terminal,
+        std::io::stdout().is_terminal(),
+    );
+    match run.await {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("{e:#}");
@@ -89,7 +112,13 @@ fn cli_auth(
         SudoAuth::NonInteractive
     })
 }
-async fn run(cli: Cli) -> Result<u8> {
+async fn run_with(
+    cli: Cli,
+    backend: Backend,
+    stdin: impl Read,
+    stdin_is_terminal: bool,
+    stdout_is_terminal: bool,
+) -> Result<u8> {
     if cli.sudo_password_stdin
         && matches!(
             cli.action.as_str(),
@@ -128,19 +157,17 @@ async fn run(cli: Cli) -> Result<u8> {
                 bail!("Use connect to enroll target first");
             }
             let op = Operation::parse(action)?;
-            let stdin = std::io::stdin();
-            let terminal = stdin.is_terminal();
             let auth = cli_auth(
                 op,
                 cli.confirm,
                 cli.interactive,
                 cli.sudo_password_stdin,
-                terminal,
-                std::io::stdout().is_terminal(),
-                stdin.lock(),
+                stdin_is_terminal,
+                stdout_is_terminal,
+                stdin,
             )?;
-            let result = rsk_deploy::run_operation(
-                load_profile(op.uses_build_profile())?,
+            let result = (backend.execute)(
+                (backend.profile)(op.uses_build_profile())?,
                 op,
                 &cli.project,
                 cli.confirm,
@@ -251,6 +278,79 @@ mod tests {
         for op in [Operation::Repair, Operation::Status] {
             let auth = cli_auth(op, true, false, false, false, false, MustNotRead).unwrap();
             assert!(matches!(auth, SudoAuth::NonInteractive));
+        }
+    }
+
+    const PROFILES: fn(bool) -> Result<Target> = |build| {
+        let mut target = rsk_core::testing::target();
+        if build {
+            target.host = "192.0.2.99".into();
+        }
+        Ok(target)
+    };
+    async fn dispatch(args: &[&str], execute: Execute) -> Result<u8> {
+        let cli = Cli::try_parse_from(["radiusctl"].iter().chain(args)).unwrap();
+        let backend = Backend {
+            profile: PROFILES,
+            execute,
+        };
+        run_with(cli, backend, MustNotRead, false, false).await
+    }
+    const NEVER: Execute = |_, _, _, _, _| panic!("nothing may run");
+
+    #[tokio::test]
+    async fn an_operation_runs_with_its_profile_and_confirmation() {
+        let echo: Execute = |target, op, project, confirm, _| {
+            bail!(
+                "{} {} {} {confirm}",
+                op.action(),
+                target.host,
+                project.display()
+            )
+        };
+        for (args, seen) in [
+            (&["status"][..], "status 192.0.2.1 . false"),
+            (&["repair", "--confirm"][..], "repair 192.0.2.1 . true"),
+            (
+                &["build-linux", "--confirm", "--project", "kit"][..],
+                "build-linux 192.0.2.99 kit true",
+            ),
+        ] {
+            assert_eq!(dispatch(args, echo).await.unwrap_err().to_string(), seen);
+        }
+    }
+    #[tokio::test]
+    async fn the_exit_code_says_whether_the_operation_succeeded() {
+        let exits: Execute = |_, op, _, _, _| {
+            Ok(rsk_core::Outcome {
+                exit_code: if op == Operation::Status { 0 } else { 7 },
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        };
+        assert_eq!(dispatch(&["status"], exits).await.unwrap(), 0);
+        assert_eq!(dispatch(&["test"], exits).await.unwrap(), 1);
+    }
+    #[tokio::test]
+    async fn a_request_that_cannot_be_right_runs_nothing() {
+        for (args, reason) in [
+            (&["no-such-action"][..], "Unknown"),
+            (&["status", "--host", "192.0.2.5"][..], "connect"),
+            (
+                &["connect", "--host", "192.0.2.5"][..],
+                "--username required",
+            ),
+            (
+                &["webui", "--sudo-password-stdin"][..],
+                "remote operations only",
+            ),
+            (
+                &["tunnel", "--sudo-password-stdin"][..],
+                "remote operations only",
+            ),
+        ] {
+            let error = dispatch(args, NEVER).await.unwrap_err().to_string();
+            assert!(error.contains(reason), "{args:?}: {error}");
         }
     }
 }

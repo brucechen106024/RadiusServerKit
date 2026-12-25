@@ -1,3 +1,4 @@
+use crate::{Backend, BACKEND};
 use anyhow::Result;
 use axum::{
     extract::{rejection::JsonRejection, DefaultBodyLimit, State},
@@ -6,10 +7,11 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use rsk_core::{load_profile, random_hex, verify_target_snapshot, Operation, SudoAuth, Target};
+use rsk_core::{random_hex, verify_target_snapshot, Operation, SudoAuth, Target};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    panic::{catch_unwind, AssertUnwindSafe},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -19,8 +21,7 @@ struct App {
     host: String,
     project: PathBuf,
     job: Arc<Mutex<Value>>,
-    /// The enrolled target for a role; `load_profile` outside tests.
-    profile: fn(bool) -> Result<Target>,
+    backend: Backend,
 }
 #[derive(Deserialize)]
 struct Request {
@@ -52,8 +53,8 @@ async fn index(State(app): State<App>, headers: HeaderMap) -> Response {
     }
     let html = rsk_core::ui::controller(
         &app.token,
-        (app.profile)(false).ok(),
-        (app.profile)(true).ok(),
+        (app.backend.profile)(false).ok(),
+        (app.backend.profile)(true).ok(),
     );
     (
         [(axum::http::header::CACHE_CONTROL, "no-store")],
@@ -103,7 +104,7 @@ async fn start_job(
     let Some(reviewed) = req.reviewed_target.as_ref() else {
         return err(StatusCode::BAD_REQUEST, "Review the selected target first");
     };
-    let target = match (app.profile)(op.uses_build_profile()) {
+    let target = match (app.backend.profile)(op.uses_build_profile()) {
         Ok(t) => match verify_target_snapshot(reviewed, t) {
             Ok(verified) => verified,
             Err(_) => return target_changed(),
@@ -122,8 +123,14 @@ async fn start_job(
     }
     let job = app.job.clone();
     let project = app.project.clone();
+    let execute = app.backend.execute;
     tokio::task::spawn_blocking(move || {
-        let result = rsk_deploy::run_operation(target, op, &project, req.confirm, auth);
+        // A panic must not leave the job `running`: every later request would be refused.
+        // Its payload is arbitrary text, so it is not reported.
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            execute(target, op, &project, req.confirm, auth)
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("Operation crashed; remote state unknown")));
         if let Ok(mut j) = job.lock() {
             *j = match result {
                 Ok(v) => json!({"state":if v.exit_code==0{"done"}else{"failed"},"result":v}),
@@ -148,7 +155,7 @@ pub async fn start(project: PathBuf) -> Result<()> {
         host: host.clone(),
         project,
         job: Arc::new(Mutex::new(json!({"state":"idle"}))),
-        profile: load_profile,
+        backend: BACKEND,
     };
     let routes = router(app);
     let url = format!("http://{host}/");
@@ -177,18 +184,39 @@ mod tests {
         Ok(target)
     };
 
-    /// Sends `request` to a fresh server; `{host}` stands for its address.
-    async fn send(request: String) -> (u16, String) {
+    /// Succeeds, fails, errors or panics by the action asked for.
+    const BACKEND: Backend = Backend {
+        profile: PROFILE,
+        execute: |_, op, _, _, _| match op {
+            Operation::Report => anyhow::bail!("no route"),
+            Operation::Check => panic!("SECRETMARK"),
+            op => Ok(rsk_core::Outcome {
+                exit_code: i32::from(op != Operation::Status),
+                stdout: op.action().into(),
+                stderr: String::new(),
+            }),
+        },
+    };
+
+    /// A running server and the job state it reports.
+    async fn serve(job: Value) -> String {
         let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let host = format!("127.0.0.1:{}", socket.local_addr().unwrap().port());
         let app = App {
             token: "good".into(),
             host: host.clone(),
             project: ".".into(),
-            job: Arc::new(Mutex::new(json!({"state":"idle"}))),
-            profile: PROFILE,
+            job: Arc::new(Mutex::new(job)),
+            backend: BACKEND,
         };
         tokio::spawn(async move { axum::serve(socket, router(app)).await });
+        host
+    }
+    /// Sends `request` to a fresh server; `{host}` stands for its address.
+    async fn send(request: String) -> (u16, String) {
+        send_to(serve(json!({"state":"idle"})).await, request).await
+    }
+    async fn send_to(host: String, request: String) -> (u16, String) {
         let request = request.replace("{host}", &host);
         let response = tokio::task::spawn_blocking(move || {
             let mut stream = std::net::TcpStream::connect(host).unwrap();
@@ -315,5 +343,68 @@ mod tests {
         let (status, response) = post("good", body.into()).await;
         assert_eq!(status, 400);
         assert!(!response.contains("SECRETMARK"), "{response}");
+    }
+
+    /// Posts `action` to one server and returns the job once it is no longer running.
+    async fn finished(host: &str, action: &str) -> Value {
+        let target = PROFILE(Operation::parse(action).unwrap().uses_build_profile()).unwrap();
+        let body = json!({"action":action,"confirm":true,"reviewed_target":target}).to_string();
+        let post = format!(
+            "POST /api/job HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-RSK-Token: good\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (status, response) = send_to(host.into(), post).await;
+        assert_eq!(status, 202, "{response}");
+        let get = format!(
+            "GET /api/job HTTP/1.1\r\nHost: {host}\r\nX-RSK-Token: good\r\nConnection: close\r\n\r\n"
+        );
+        for _ in 0..100 {
+            let response = send_to(host.into(), get.clone()).await.1;
+            let job: Value =
+                serde_json::from_str(response.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+            if job["state"] != "running" {
+                return job;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("{action} stayed running");
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_finished_job_reports_how_it_ended() {
+        let host = serve(json!({"state":"idle"})).await;
+        let done = finished(&host, "status").await;
+        assert_eq!(done["state"], "done");
+        assert_eq!(done["result"]["stdout"], "status");
+        let failed = finished(&host, "test").await;
+        assert_eq!(failed["state"], "failed");
+        assert_eq!(failed["result"]["exit_code"], 1);
+        let error = finished(&host, "report").await;
+        assert_eq!(error, json!({"state":"failed","error":"no route"}));
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_crashed_job_fails_and_the_next_one_still_runs() {
+        let host = serve(json!({"state":"idle"})).await;
+        let crashed = finished(&host, "check").await;
+        assert_eq!(
+            crashed,
+            json!({"state":"failed","error":"Operation crashed; remote state unknown"})
+        );
+        assert_eq!(finished(&host, "status").await["state"], "done");
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_one_job_runs_at_a_time() {
+        let host = serve(json!({"state":"running","operation":"repair"})).await;
+        let body =
+            json!({"action":"status","confirm":false,"reviewed_target":PROFILE(false).unwrap()})
+                .to_string();
+        let post = format!(
+            "POST /api/job HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-RSK-Token: good\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (status, response) = send_to(host, post).await;
+        assert_eq!(status, 409, "{response}");
+        assert!(response.contains("already running"));
     }
 }
