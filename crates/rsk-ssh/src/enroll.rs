@@ -332,6 +332,19 @@ mod tests {
         assert_eq!(fs::read_to_string(ssh.known()).unwrap(), other);
     }
     #[test]
+    fn enrolling_again_keeps_the_same_key() {
+        let (_dir, ssh, line) = profile();
+        let tools = Fake {
+            scanned: line,
+            ..Fake::default()
+        };
+        ssh.enroll_with(&tools, false).unwrap();
+        fs::write(ssh.key(), "first key").unwrap();
+        ssh.enroll_with(&tools, false).unwrap();
+        assert_eq!(fs::read_to_string(ssh.key()).unwrap(), "first key");
+        assert_eq!(tools.ran().iter().filter(|x| *x == "keygen").count(), 1);
+    }
+    #[test]
     fn nothing_is_saved_until_the_key_has_logged_in() {
         for step in ["keygen", "login", "verify"] {
             let (_dir, ssh, line) = profile();

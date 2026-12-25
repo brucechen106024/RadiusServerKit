@@ -157,6 +157,9 @@ async fn run_with(
             if cli.build_host {
                 bail!("provision installs the deployment target only");
             }
+            if cli.interactive {
+                bail!("provision asks for the sudo password once: remove --interactive");
+            }
             if !cli.confirm {
                 bail!("Explicit confirmation required: provision");
             }
@@ -169,17 +172,13 @@ async fn run_with(
                     fingerprint: fingerprint.context("--fingerprint required")?,
                 },
             };
-            let auth = if !cli.sudo_password_stdin
-                && !cli.interactive
-                && stdin_is_terminal
-                && stdout_is_terminal
-            {
+            let auth = if !cli.sudo_password_stdin && stdin_is_terminal && stdout_is_terminal {
                 SudoAuth::Password((backend.prompt)()?)
             } else {
                 cli_auth(
                     Operation::Deploy,
                     true,
-                    cli.interactive,
+                    false,
                     cli.sudo_password_stdin,
                     stdin_is_terminal,
                     stdout_is_terminal,
@@ -450,6 +449,12 @@ mod tests {
         assert!(typed.contains("piped"), "{typed}");
         let build = provision(&["--confirm", "--build-host"], b"", false).await;
         assert!(build.contains("deployment target"), "{build}");
+    }
+    #[tokio::test]
+    async fn provision_has_one_way_of_asking_for_the_password() {
+        // --interactive would ask again at every privileged step.
+        let refused = provision(&["--confirm", "--interactive"], b"", true).await;
+        assert!(refused.contains("remove --interactive"), "{refused}");
     }
     #[tokio::test]
     async fn provision_in_a_terminal_asks_for_the_password_before_it_starts() {
