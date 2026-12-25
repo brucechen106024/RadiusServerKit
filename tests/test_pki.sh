@@ -4,13 +4,21 @@ umask 077
 HELPER="$(realpath "${1:-target/release/rsk-helper}")"
 TMP="$(mktemp -d)"
 trap 'rm -rf -- "$TMP"' EXIT
-"$HELPER" pki-init-ca "$TMP/ca" Test-CA
-"$HELPER" pki-csr "$TMP/csr" camera01 ECCP256
-"$HELPER" pki-sign "$TMP/ca" camera01 "$TMP/csr/camera01.csr" client
-"$HELPER" pki-crl "$TMP/ca"
-"$HELPER" pki-verify "$TMP/ca/issued/camera01.pem" "$TMP/ca/ca.pem" sslclient "$TMP/ca/ca.crl.pem"
-"$HELPER" pki-revoke "$TMP/ca" camera01
-if "$HELPER" pki-verify "$TMP/ca/issued/camera01.pem" "$TMP/ca/ca.pem" sslclient "$TMP/ca/ca.crl.pem"; then
- echo "FAIL: revoked cert accepted";exit 1
-fi
+CA="$TMP/ca"
+verify() { "$HELPER" pki-verify "$CA/issued/$1.pem" "$CA/ca.pem" sslclient "$CA/ca.crl.pem"; }
+fail() { echo "FAIL: $1"; exit 1; }
+"$HELPER" pki-init-ca "$CA" Test-CA
+# camera02 is never revoked: it shows that the CRL itself still works.
+for id in camera01 camera02; do
+  "$HELPER" pki-csr "$TMP/csr" "$id" ECCP256
+  "$HELPER" pki-sign "$CA" "$id" "$TMP/csr/$id.csr" client
+done
+"$HELPER" pki-crl "$CA"
+verify camera01 || fail "new cert rejected"
+"$HELPER" pki-revoke "$CA" camera01
+verify camera02 || fail "unrevoked cert rejected; the CRL or the verifier is broken"
+if verify camera01; then fail "revoked cert accepted"; fi
+# A rejection alone proves nothing: it must be for revocation.
+reason="$(openssl verify -CAfile "$CA/ca.pem" -CRLfile "$CA/ca.crl.pem" -crl_check "$CA/issued/camera01.pem" 2>&1 || true)"
+grep -q 'certificate revoked' <<<"$reason" || fail "rejected for another reason: $reason"
 echo "PASS: CSR issuance and revocation"

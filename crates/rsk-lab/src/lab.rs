@@ -131,20 +131,49 @@ impl Lab {
             let _ = child.wait();
         }
     }
-    pub(crate) fn cleanup(&mut self) {
-        for child in self.children.iter_mut().rev() {
+    /// Stops the children and removes the namespaces. Returns what is still left; those stay
+    /// owned, so that dropping the lab tries them again.
+    pub(crate) fn cleanup(&mut self) -> Vec<String> {
+        release(&mut self.children, |child| {
+            // kill() fails on a child that already exited; wait() is what proves it is gone.
             let _ = child.kill();
-            let _ = child.wait();
+            child.wait().is_ok()
+        });
+        release(&mut self.created, |n| {
+            capture(Command::new("ip").args(["netns", "del", n])).is_ok_and(|o| o.exit_code == 0)
+        });
+        let processes = self.children.iter().map(|c| format!("process {}", c.id()));
+        let namespaces = self.created.iter().map(|n| format!("namespace {n}"));
+        processes.chain(namespaces).collect()
+    }
+}
+/// Frees the newest first and keeps what could not be freed.
+fn release<T>(owned: &mut Vec<T>, mut free: impl FnMut(&mut T) -> bool) {
+    for index in (0..owned.len()).rev() {
+        if free(&mut owned[index]) {
+            owned.remove(index);
         }
-        self.children.clear();
-        for n in self.created.iter().rev() {
-            let _ = capture(Command::new("ip").args(["netns", "del", n]));
-        }
-        self.created.clear();
     }
 }
 impl Drop for Lab {
     fn drop(&mut self) {
-        self.cleanup();
+        let _ = self.cleanup();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_could_not_be_released_stays_owned() {
+        let mut owned = vec!["a", "stuck", "c"];
+        let mut tried = Vec::new();
+        release(&mut owned, |item| {
+            tried.push(*item);
+            *item != "stuck"
+        });
+        assert_eq!(tried, ["c", "stuck", "a"], "newest first, all attempted");
+        assert_eq!(owned, ["stuck"]);
     }
 }

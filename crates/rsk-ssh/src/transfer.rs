@@ -57,9 +57,19 @@ pub fn assert_remote_path(p: &str) -> Result<()> {
     }
     Ok(())
 }
+/// A remote staging directory, removed on drop. The fields are private so that the removal can
+/// only ever target the directory that `Ssh::staging` created and checked.
 pub struct Stage<'a> {
-    pub ssh: &'a Ssh,
-    pub path: String,
+    ssh: &'a Ssh,
+    path: String,
+}
+impl<'a> Stage<'a> {
+    pub fn ssh(&self) -> &'a Ssh {
+        self.ssh
+    }
+    pub fn path(&self) -> &str {
+        &self.path
+    }
 }
 impl Drop for Stage<'_> {
     fn drop(&mut self) {

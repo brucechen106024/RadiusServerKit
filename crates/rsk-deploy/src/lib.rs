@@ -32,9 +32,9 @@ pub fn run_operation(
         Operation::Deploy|Operation::Update=>{
             let (_tmp,archive)=stage_release(project,&ssh)?;let stage=ssh.staging()?;
             send_verified(&stage,Path::new(&archive))?;
-            let script=format!("{}/scripts/install.sh",stage.path);
+            let script=format!("{}/scripts/install.sh",stage.path());
             // install.sh restores the previous release on TERM, so it may be timed out remotely.
-            let mut out=ssh.exec_sudo(&["bash",&script,&stage.path],&auth,true)?;
+            let mut out=ssh.exec_sudo(&["bash",&script,stage.path()],&auth,true)?;
             if matches!(auth,SudoAuth::Interactive){out.stdout="Interactive deployment finished".into();}
             Ok(out)
         }

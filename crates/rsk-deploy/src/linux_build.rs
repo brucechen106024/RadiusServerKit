@@ -24,7 +24,7 @@ pub fn build_linux(target: Target, project: &Path, out: &Path) -> Result<Outcome
     send_verified(&stage, &archive)?;
     // Entire shell program is fixed; stage path is passed as a quoted argument by Ssh.
     let script = r#"set -eu; cd "$1"; export PATH="$HOME/.cargo/bin:$PATH"; export CARGO_TARGET_DIR="$1/target"; command -v cargo >/dev/null || { echo 'BLOCKED: install Rust on the dedicated build host' >&2; exit 2; }; . /etc/os-release; [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] || { echo 'Use Ubuntu 24.04 build baseline' >&2; exit 2; }; [ "$(uname -m)" = x86_64 ] || exit 2; cargo build --locked --release -p rsk-server -p rsk-helper; uname -m"#;
-    let result = ssh.exec(&["sh", "-c", script, "sh", &stage.path], false)?;
+    let result = ssh.exec(&["sh", "-c", script, "sh", stage.path()], false)?;
     if result.exit_code != 0 {
         return Ok(result);
     }
@@ -37,7 +37,7 @@ pub fn build_linux(target: Target, project: &Path, out: &Path) -> Result<Outcome
         ("rsk-helper", "target/release/rsk-helper"),
         ("Cargo.lock", "Cargo.lock"),
     ] {
-        let path = format!("{}/{relative}", stage.path);
+        let path = format!("{}/{relative}", stage.path());
         let expected = ssh
             .exec(&["sha256sum", &path], false)?
             .ensure("artifact checksum")?;

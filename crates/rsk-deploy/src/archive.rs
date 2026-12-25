@@ -28,18 +28,18 @@ pub(crate) fn pack(root: &Path, archive: &Path, items: &[&str]) -> Result<()> {
     Ok(())
 }
 pub(crate) fn send_verified(s: &Stage<'_>, archive: &Path) -> Result<String> {
-    let remote = format!("{}/payload.tar.gz", s.path);
-    s.ssh.upload(archive, &remote)?;
+    let remote = format!("{}/payload.tar.gz", s.path());
+    s.ssh().upload(archive, &remote)?;
     let actual = s
-        .ssh
+        .ssh()
         .exec(&["sha256sum", &remote], false)?
         .ensure("remote checksum")?;
     let expected = sha256_file(archive)?;
     if actual.stdout.split_whitespace().next() != Some(expected.as_str()) {
         bail!("Upload hash mismatch");
     }
-    s.ssh
-        .exec(&["tar", "-xzf", &remote, "-C", &s.path], false)?
+    s.ssh()
+        .exec(&["tar", "-xzf", &remote, "-C", s.path()], false)?
         .ensure("remote extract")?;
     Ok(remote)
 }

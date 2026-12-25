@@ -219,3 +219,4 @@ git rev-parse --short HEAD; uname -r; . /etc/os-release; echo "$PRETTY_NAME"; sh
 - WebUI 測試的假資料與頁面組裝放 `tests/support/ui_fixtures.js`，不要在各測試裡重抄。
 - `NOT_RUN` 不是通過：`manage-baseline` 與 `pki` 只在 Linux 執行。
 - Windows 的 `cargo test` 不編譯 `cfg(unix)` 程式碼。`linux-typecheck` 用 `cargo check --target x86_64-unknown-linux-gnu` 補上（需先 `rustup target add`）；它只檢查型別，不執行測試。
+- 預期「會失敗」的檢查要確認失敗原因，並留一個應該成功的對照；否則 CRL 壞掉也會被當成撤銷成功（`tests/test_pki.sh`）。

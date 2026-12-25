@@ -74,7 +74,14 @@ pub fn run(mode: &str, keep: bool) -> Result<Report> {
             ),
         });
     }
-    lab.cleanup();
+    let left = lab.cleanup();
+    if !left.is_empty() {
+        lab.case(
+            "cleanup",
+            false,
+            &format!("Remove by hand: {}", left.join(", ")),
+        );
+    }
     let report = Report {
         run_id: lab.id.clone(),
         mode: mode.into(),
@@ -82,7 +89,7 @@ pub fn run(mode: &str, keep: bool) -> Result<Report> {
         cases: lab.cases.clone(),
     };
     save_report(&report)?;
-    if !keep {
+    if !keep && left.is_empty() {
         fs::remove_dir_all(&lab.dir)?;
     }
     Ok(report)
