@@ -12,7 +12,7 @@ macro_rules! operations {
             $($variant,)+
         }
         impl Operation {
-            pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
+            pub const ALL: [Self; [$($action),+].len()] = [$(Self::$variant,)+];
 
             pub fn action(self) -> &'static str {
                 match self {
@@ -73,7 +73,8 @@ mod tests {
 
     #[test]
     fn action_names_round_trip() {
-        for &op in Operation::ALL {
+        let all: [Operation; 18] = Operation::ALL;
+        for op in all {
             assert_eq!(Operation::parse(op.action()).unwrap(), op);
         }
         assert!(Operation::parse("rm -rf /").is_err());

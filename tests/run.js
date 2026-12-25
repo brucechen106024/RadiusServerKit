@@ -5,7 +5,13 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 const linux = process.platform === "linux";
-const browser = process.argv.includes("--browser");
+const args = process.argv.slice(2);
+const unknown = args.filter(arg => arg !== "--browser");
+if (unknown.length) {
+    console.error("Unknown argument: " + unknown.join(" ") + " (only --browser)");
+    process.exit(2);
+}
+const browser = args.includes("--browser");
 // Lets a non-Linux host type-check the cfg(unix) code.
 const linuxTarget = "x86_64-unknown-linux-gnu";
 const hasLinuxTarget = linux || (spawnSync("rustup", ["target", "list", "--installed"], {encoding:"utf8"}).stdout || "").includes(linuxTarget);
@@ -19,15 +25,20 @@ const checks = [
     ["ui-dom", process.execPath, ["tests/test_ui_dom.js"]],
     ["ui-browser", process.execPath, ["tests/test_ui_browser.js"], browser ? "" : "pass --browser"],
     ["manage-baseline", "bash", ["tests/test_manage_baseline.sh"], linux ? "" : "needs Linux"],
-    ["helper-build", "cargo", ["build", "--locked", "-p", "rsk-helper"], linux ? "" : "needs Linux"],
+    ["helper-build", "cargo", ["build", "--locked", "-p", "rsk-helper", "--target-dir", "target"], linux ? "" : "needs Linux"],
     ["pki", "bash", ["tests/test_pki.sh", "target/debug/rsk-helper"], linux ? "" : "needs Linux"],
 ];
 
+const failed = new Set();
 const results = checks.map(([name, command, args, skip]) => {
+    // Never test a helper left over from an earlier build.
+    if (!skip && name === "pki" && failed.has("helper-build")) skip = "helper-build failed";
     if (skip) return [name, "NOT_RUN", skip];
     console.log("\n== " + name);
     const {status, error} = spawnSync(command, args, {cwd:root, stdio:"inherit"});
-    return status === 0 ? [name, "PASS", ""] : [name, "FAIL", error ? error.message : "exit " + status];
+    if (status === 0) return [name, "PASS", ""];
+    failed.add(name);
+    return [name, "FAIL", error ? error.message : "exit " + status];
 });
 
 console.log("\n== summary");
