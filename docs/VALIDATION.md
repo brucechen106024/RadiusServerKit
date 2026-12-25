@@ -87,3 +87,11 @@ Do not represent project as fully complete until all claimed capabilities pass r
 - `deploy --confirm --sudo-password-stdin` completed; `status` gives `Health: PASS`; direct 5 of 5 (run `e92c85c342ff`), wired 12 of 12 (run `02bce952f43a`); no namespace left.
 - Installed `rsk-helper` `1fef05b5…caee1` and `rsk-server` `78ef7df2…691c` match the built artifacts; `current` `…20261225074639-26558`, `previous` `…20261225055803-17235`; no `.unverified` mark.
 - Not run: the failed-cleanup path of a lab on real namespaces, the WebUIs against this build.
+
+## Every module tested (2026-12-25, `cb112e9`)
+- All 15 modules or entry points that had no unit test now have one; each runs alone with `node tests/run.js <block>`, and `tests/test_run_blocks.js` fails when a module with code has none. Breaking the code of each block on purpose made its test fail.
+- Behaviour change: an incomplete PKI (certificates without `ca.key`) is now refused instead of regenerated.
+- On Windows 90 Rust tests passed; on the Ubuntu 24.04 VM `cargo test --locked --workspace` 90 passed, `tests/test_manage_baseline.sh` PASS, `tests/test_pki.sh` PASS with the real `rsk-helper`.
+- `deploy` completed; `status` gives `Health: PASS`; direct 5 of 5, wired 12 of 12; no namespace left.
+- Installed `rsk-helper` `fbed4d4a…e225` and `rsk-server` `ac603b47…be35` match the built artifacts; `current` `0.2.0-alpha.1-20261225080701-33935`, `previous` `0.2.0-alpha.1-20261225074639-26558`; no `.unverified` mark.
+- Not run: the failed-cleanup path of a lab on real namespaces, the refusal of an incomplete PKI on the VM, the WebUIs against this build.
