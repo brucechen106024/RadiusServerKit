@@ -5,15 +5,33 @@ use crate::{
     Ssh,
 };
 use anyhow::{bail, Result};
-use rsk_core::{capture, remote_command, set_mode};
-use std::fs;
-#[cfg(windows)]
-use std::process::Command;
+use rsk_core::{capture, remote_command, set_mode, Outcome, Target};
+use std::{fs, process::Command};
+
+/// The local programs and the profile store that enrollment uses; replaced in tests.
+trait Tools {
+    fn run(&self, cmd: &mut Command) -> Result<Outcome>;
+    /// Runs on the console, so that OpenSSH can prompt for the password.
+    fn login(&self, cmd: &mut Command) -> Result<bool>;
+    fn save(&self, target: &Target, build: bool) -> Result<()>;
+}
+struct System;
+impl Tools for System {
+    fn run(&self, cmd: &mut Command) -> Result<Outcome> {
+        capture(cmd)
+    }
+    fn login(&self, cmd: &mut Command) -> Result<bool> {
+        Ok(cmd.status()?.success())
+    }
+    fn save(&self, target: &Target, build: bool) -> Result<()> {
+        rsk_core::save_target(target, build)
+    }
+}
 
 impl Ssh {
     /// Read the offered host key with ssh itself, without authenticating. The result is only a
     /// candidate: enroll() keeps it solely when it matches the out-of-band fingerprint.
-    fn probe_host_key(&self) -> Result<String> {
+    fn probe_host_key(&self, tools: &dyn Tools) -> Result<String> {
         let probe = self.dir.join("probe_known_hosts");
         let _ = fs::remove_file(&probe);
         let config = self.config();
@@ -44,7 +62,7 @@ impl Ssh {
             .arg("-o")
             .arg(format!("GlobalKnownHostsFile=\"{file}\""));
         // Authentication is expected to fail; only the recorded host key matters.
-        let ran = capture(cmd.arg("-T").arg(self.host()).arg("exit"));
+        let ran = tools.run(cmd.arg("-T").arg(self.host()).arg("exit"));
         let keys = fs::read_to_string(&probe).unwrap_or_default();
         let _ = fs::remove_file(&probe);
         let ran = ran?;
@@ -58,12 +76,15 @@ impl Ssh {
     }
     /// Match an out-of-band fingerprint. ssh-keyscan is never accepted merely because it returned a key.
     pub fn enroll(&self, build: bool) -> Result<()> {
+        self.enroll_with(&System, build)
+    }
+    fn enroll_with(&self, tools: &dyn Tools, build: bool) -> Result<()> {
         if self.known().exists() {
             if !pinned(&self.known(), &self.target.fingerprint)? {
                 bail!("Existing pin differs; review and remove old profile manually");
             }
         } else {
-            let result = capture(
+            let result = tools.run(
                 openssh("ssh-keyscan")?
                     .arg("-T")
                     .arg("5")
@@ -77,27 +98,29 @@ impl Ssh {
                 .lines()
                 .all(|l| l.starts_with('#') || l.trim().is_empty())
             {
-                candidates = self.probe_host_key()?;
+                candidates = self.probe_host_key(tools)?;
             }
             fs::write(self.known(), matching_keys(&candidates, &self.target)?)?;
         }
         if !self.key().exists() {
-            capture(
-                openssh("ssh-keygen")?
-                    .args(["-t", "ed25519", "-N", "", "-C", "RadiusServerKit"])
-                    .arg("-f")
-                    .arg(self.key()),
-            )?
-            .ensure("generate key")?;
+            tools
+                .run(
+                    openssh("ssh-keygen")?
+                        .args(["-t", "ed25519", "-N", "", "-C", "RadiusServerKit"])
+                        .arg("-f")
+                        .arg(self.key()),
+                )?
+                .ensure("generate key")?;
             set_mode(&self.key(), 0o600)?;
             #[cfg(windows)]
             {
-                let who = capture(&mut Command::new("whoami"))?
+                let who = tools
+                    .run(&mut Command::new("whoami"))?
                     .ensure("Windows account")?
                     .stdout
                     .trim()
                     .to_string();
-                let out = capture(Command::new("icacls").arg(self.key()).args([
+                let out = tools.run(Command::new("icacls").arg(self.key()).args([
                     "/inheritance:r",
                     "/grant:r",
                     &format!("{who}:F"),
@@ -117,33 +140,218 @@ impl Ssh {
         // First password is entered directly into OpenSSH's console prompt.
         let mut cmd = openssh("ssh")?;
         self.options(&mut cmd, false, false)?;
-        let status = cmd
-            .arg("-T")
+        cmd.arg("-T")
             .arg(self.host())
-            .arg(remote_command(&["sh", "-c", script, "sh", public]))
-            .status()?;
-        if !status.success() {
+            .arg(remote_command(&["sh", "-c", script, "sh", public]));
+        if !tools.login(&mut cmd)? {
             bail!("Enrollment login failed");
         }
-        self.exec(&["id"], false)?
+        tools
+            .run(&mut self.command(&["id"], false)?)?
             .ensure("Key authentication verification")?;
-        rsk_core::save_target(&self.target, build)?;
+        tools.save(&self.target, build)?;
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::client::tests::ssh;
+    use super::*;
+    use crate::{client::tests::ssh, hostkey::tests::key};
     use rsk_core::testing::TempDir;
+    use std::{cell::RefCell, path::PathBuf};
 
+    /// Plays the local tools. It records what ran and writes the files the real tools would write.
+    #[derive(Default)]
+    struct Fake {
+        ran: RefCell<Vec<String>>,
+        saved: RefCell<Vec<bool>>,
+        /// What the server offers to ssh-keyscan and to the probe.
+        scanned: String,
+        probed: String,
+        /// Commands whose description contains this fail.
+        failing: Option<&'static str>,
+        public_key: Option<&'static str>,
+    }
+    impl Fake {
+        fn record(&self, cmd: &Command) -> (String, Vec<String>) {
+            let program = PathBuf::from(cmd.get_program());
+            let name = program.file_stem().unwrap().to_string_lossy().into_owned();
+            let args: Vec<String> = cmd
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let what = match name.as_str() {
+                "ssh" if args.iter().any(|a| a == "StrictHostKeyChecking=accept-new") => "probe",
+                "ssh" if args.last().unwrap().starts_with("'id'") => "verify",
+                "ssh" => "login",
+                "ssh-keyscan" => "scan",
+                "ssh-keygen" => "keygen",
+                other => other,
+            };
+            self.ran.borrow_mut().push(what.into());
+            (what.into(), args)
+        }
+        fn fails(&self, what: &str) -> bool {
+            self.failing == Some(what)
+        }
+        fn ran(&self) -> Vec<String> {
+            let acl = ["whoami", "icacls"];
+            let ran = self.ran.borrow();
+            ran.iter()
+                .filter(|x| !acl.contains(&x.as_str()))
+                .cloned()
+                .collect()
+        }
+    }
+    impl Tools for Fake {
+        fn run(&self, cmd: &mut Command) -> Result<Outcome> {
+            let (what, args) = self.record(cmd);
+            let mut stdout = String::new();
+            match what.as_str() {
+                "scan" => stdout = self.scanned.clone(),
+                "probe" => {
+                    let file = args
+                        .iter()
+                        .find_map(|a| a.strip_prefix("UserKnownHostsFile=\""))
+                        .unwrap();
+                    fs::write(file.trim_end_matches('"'), &self.probed)?;
+                }
+                "keygen" => {
+                    let path = PathBuf::from(args.last().unwrap());
+                    fs::write(&path, "private")?;
+                    let public = self.public_key.unwrap_or("ssh-ed25519 AAAA test");
+                    fs::write(path.with_extension("pub"), public)?;
+                }
+                _ => {}
+            }
+            Ok(Outcome {
+                exit_code: i32::from(self.fails(&what)),
+                stdout,
+                stderr: String::new(),
+            })
+        }
+        fn login(&self, cmd: &mut Command) -> Result<bool> {
+            let (what, _) = self.record(cmd);
+            Ok(!self.fails(&what))
+        }
+        fn save(&self, _: &Target, build: bool) -> Result<()> {
+            self.saved.borrow_mut().push(build);
+            Ok(())
+        }
+    }
+    /// A profile pinned to a throwaway server key, and that key as a scanned line.
+    fn profile() -> (TempDir, Ssh, String) {
+        let dir = TempDir::new().unwrap();
+        let (line, fingerprint) = key(dir.path(), "server");
+        let mut ssh = ssh(&dir, "192.0.2.1");
+        ssh.target.fingerprint = fingerprint;
+        (dir, ssh, line)
+    }
+
+    #[test]
+    fn a_matching_server_is_enrolled_and_saved_after_the_key_works() {
+        let (_dir, ssh, line) = profile();
+        let tools = Fake {
+            scanned: line,
+            ..Fake::default()
+        };
+        ssh.enroll_with(&tools, true).unwrap();
+        assert_eq!(tools.ran(), ["scan", "keygen", "login", "verify"]);
+        assert_eq!(*tools.saved.borrow(), [true]);
+        assert!(ssh.known().is_file());
+    }
+    #[test]
+    fn a_scan_without_keys_falls_back_to_the_probe() {
+        let (_dir, ssh, line) = profile();
+        let tools = Fake {
+            scanned: "# banner only\n".into(),
+            probed: line,
+            ..Fake::default()
+        };
+        ssh.enroll_with(&tools, false).unwrap();
+        assert_eq!(tools.ran()[..2], ["scan", "probe"]);
+        assert_eq!(*tools.saved.borrow(), [false]);
+    }
+    #[test]
+    fn another_servers_key_is_not_pinned() {
+        let (dir, ssh, _) = profile();
+        let tools = Fake {
+            scanned: key(dir.path(), "other").0,
+            ..Fake::default()
+        };
+        assert!(ssh.enroll_with(&tools, false).is_err());
+        assert_eq!(tools.ran(), ["scan"]);
+        assert!(!ssh.known().exists() && tools.saved.borrow().is_empty());
+    }
+    #[test]
+    fn an_existing_pin_is_kept_or_stops_the_enrollment() {
+        let (dir, ssh, line) = profile();
+        fs::write(ssh.known(), &line).unwrap();
+        let tools = Fake::default();
+        ssh.enroll_with(&tools, false).unwrap();
+        assert_eq!(tools.ran(), ["keygen", "login", "verify"]);
+
+        let other = key(dir.path(), "other").0;
+        fs::write(ssh.known(), &other).unwrap();
+        let tools = Fake {
+            scanned: line,
+            ..Fake::default()
+        };
+        let error = ssh.enroll_with(&tools, false).unwrap_err();
+        assert!(
+            error.to_string().contains("Existing pin differs"),
+            "{error}"
+        );
+        assert!(tools.ran().is_empty());
+        assert_eq!(fs::read_to_string(ssh.known()).unwrap(), other);
+    }
+    #[test]
+    fn nothing_is_saved_until_the_key_has_logged_in() {
+        for step in ["keygen", "login", "verify"] {
+            let (_dir, ssh, line) = profile();
+            let tools = Fake {
+                scanned: line,
+                failing: Some(step),
+                ..Fake::default()
+            };
+            assert!(ssh.enroll_with(&tools, false).is_err(), "{step}");
+            assert!(tools.saved.borrow().is_empty(), "{step}");
+        }
+    }
+    #[test]
+    fn an_unexpected_public_key_is_never_sent() {
+        for public in ["ssh-rsa AAAA", "ssh-ed25519 AAAA\nssh-ed25519 BBBB"] {
+            let (_dir, ssh, line) = profile();
+            let tools = Fake {
+                scanned: line,
+                public_key: Some(public),
+                ..Fake::default()
+            };
+            assert!(ssh.enroll_with(&tools, false).is_err(), "{public:?}");
+            assert!(!tools.ran().contains(&"login".to_string()));
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_private_key_that_cannot_be_protected_is_removed() {
+        let (_dir, ssh, line) = profile();
+        let tools = Fake {
+            scanned: line,
+            failing: Some("icacls"),
+            ..Fake::default()
+        };
+        assert!(ssh.enroll_with(&tools, false).is_err());
+        assert!(!ssh.key().exists());
+        assert!(!tools.ran().contains(&"login".to_string()));
+    }
     #[test]
     fn unreachable_host_is_not_reported_as_a_pin_mismatch() {
         let dir = TempDir::new().unwrap();
         // Nothing listens on port 1.
         let mut ssh = ssh(&dir, "127.0.0.1");
         ssh.target.port = 1;
-        let result = ssh.probe_host_key();
+        let result = ssh.probe_host_key(&System);
         let error = result.expect_err("no host key was read").to_string();
         assert!(error.contains("Could not read the SSH host key"), "{error}");
     }

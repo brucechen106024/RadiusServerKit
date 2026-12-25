@@ -95,6 +95,10 @@ impl Ssh {
         Ok(())
     }
     pub fn exec(&self, args: &[&str], sudo: bool) -> Result<Outcome> {
+        capture(&mut self.command(args, sudo)?)
+    }
+    /// The command `exec` runs.
+    pub(crate) fn command(&self, args: &[&str], sudo: bool) -> Result<Command> {
         let mut cmd = openssh("ssh")?;
         self.options(&mut cmd, false, true)?;
         let mut all = Vec::new();
@@ -102,7 +106,8 @@ impl Ssh {
             all.extend(["sudo", "-n", "--"]);
         }
         all.extend_from_slice(args);
-        capture(cmd.arg("-T").arg(self.host()).arg(remote_command(&all)))
+        cmd.arg("-T").arg(self.host()).arg(remote_command(&all));
+        Ok(cmd)
     }
     /// Runs a privileged command. `remote_timeout` is only for scripts that restore themselves.
     pub fn exec_sudo(
