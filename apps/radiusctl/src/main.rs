@@ -114,7 +114,7 @@ fn cli_auth(
 }
 /// Commands that run here rather than as a remote operation.
 fn handled_locally(action: &str) -> bool {
-    matches!(action, "connect" | "verify-release")
+    matches!(action, "connect" | "webui" | "tunnel" | "verify-release")
 }
 async fn run_with(
     cli: Cli,
@@ -339,17 +339,23 @@ mod tests {
                 &["connect", "--host", "192.0.2.5"][..],
                 "--username required",
             ),
+            // Never dispatch webui or tunnel here: a broken guard would start the real service.
             (
-                &["webui", "--sudo-password-stdin"][..],
-                "remote operations only",
-            ),
-            (
-                &["tunnel", "--sudo-password-stdin"][..],
+                &["connect", "--sudo-password-stdin"][..],
                 "remote operations only",
             ),
         ] {
             let error = dispatch(args, NEVER).await.unwrap_err().to_string();
             assert!(error.contains(reason), "{args:?}: {error}");
+        }
+    }
+    #[test]
+    fn local_commands_take_no_sudo_password() {
+        for action in ["connect", "webui", "tunnel", "verify-release"] {
+            assert!(handled_locally(action), "{action}");
+        }
+        for action in ["status", "repair", "build-linux"] {
+            assert!(!handled_locally(action), "{action}");
         }
     }
 }
