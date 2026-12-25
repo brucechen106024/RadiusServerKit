@@ -10,11 +10,11 @@
 
 | # | 範圍 | 做法 | 要守住的行為 |
 |---|---|---|---|
-| U1 | SSH 傳檔、建置、部署派送（`transfer`、`archive::send_verified`、`linux_build`、`release`、`run_operation`） | `rsk-ssh` 定義 `Remote` 介面（執行、sudo 執行、上傳、下載、暫存目錄），`Ssh` 實作；假實作放共用測試支援 | 上傳後先驗雜湊才解壓；驗證失敗不安裝；需要 sudo 的操作走 sudo；暫存目錄離開時清除 |
+| U1 | SSH 傳檔、建置、部署派送（`transfer`、`archive::send_verified`、`linux_build`、`release`、`run_operation`） | `rsk-ssh` 定義 `Remote` 介面，`Ssh` 實作，假實作放共用測試支援；先寫測試，只納入測試用到的操作 | 上傳後先驗雜湊才解壓；驗證失敗不安裝；需要 sudo 的操作走 sudo；暫存目錄離開時嘗試清除（清除失敗照舊忽略） |
 | U2 | 註冊（`enroll`） | 把本機工具呼叫集中到一個可替換的執行器 | 既有 pin 不符就停；掃描失敗改用探測；金鑰認證成功才存設定檔 |
 | U3 | 有線實驗主流程（`wired`） | 網路與程序操作抽成介面，流程只做順序與判定 | 驗證前與失敗後不放行；每個案例的判定依據 |
-| U4 | `radiusctl` 指令分派與本地網頁的作業狀態 | 分派改成可注入執行函式 | 需確認的操作沒有 `--confirm` 不執行；同時只跑一個作業；完成與失敗的狀態 |
-| U5 | `.bat` 啟動檔 | 新增 `tests/test_launchers.js`，在暫存目錄用假的 `radiusctl`、`cargo` 執行，接進 `tests/run.js`（只在 Windows） | 參數原樣傳遞、結束碼傳回、缺工具時停止 |
+| U4 | `radiusctl` 指令分派與本地網頁的作業狀態 | 分派改成可注入執行函式 | 需確認的操作沒有 `--confirm` 不執行；同時只跑一個作業；成功、非零結束碼、錯誤三種狀態 |
+| U5 | `.bat` 啟動檔 | 新增 `tests/test_launchers.js`，在暫存目錄用假的 `radiusctl`、`cargo` 執行，接進 `tests/run.js`（只在 Windows） | 參數（含空白與引號）原樣傳遞、結束碼傳回、缺工具時停止；不改到測試程序自己的目錄與 `PATH` |
 
 順序 U5、U4、U1、U2、U3（風險由低到高）。全部做完後：Codex 複查一次、部署到 VM 跑實驗確認行為不變。
 
@@ -22,8 +22,25 @@
 | # | 情境 | 需要的動作 | 影響與復原 |
 |---|---|---|---|
 | V1 | `uninstall` 後重新部署 | 產品既有的固定操作 | 服務暫時移除，資料保留，`deploy` 復原 |
-| V2 | RADIUS 暴露時停用 | 用 sudo 暫時把 `raddb` 一個監聽改成非 loopback，執行 `repair` | 測試 VM 的 RADIUS 短暫對網段開放（啟動後立即被停用）；改回原檔再 `repair` |
-| V3 | 用管理密碼登入網頁 | 用 sudo 讀初始管理密碼，只在 VM 內交給 `curl` | 不顯示、不傳回、不寫入檔案 |
+| V2 | RADIUS 暴露時停用 | 見下方 | 外部連線被防火牆擋住；由 VM 上的腳本自動還原 |
+| V3 | 用管理密碼登入網頁 | 用 sudo 讀初始管理密碼，在 VM 內由標準輸入交給 `curl --config -` | 只做讀取；密碼不進命令列、輸出或檔案，不開 `set -x` 與 `curl -v` |
 | V4 | 全新機器首次安裝 | 需要一台乾淨的 Ubuntu 24.04 | 我無法建立 VM，要由 owner 提供或還原快照 |
 
 V2、V3 是產品固定操作以外的 root 指令，需要另外授權。
+
+V2 步驟（整段是 VM 上的一支腳本，SSH 斷線仍會跑完）：
+
+1. 備份要改的 `raddb` 監聽檔。
+2. 加一條防火牆規則，丟棄非 loopback 介面進來的 UDP 1812／1813。
+3. 設好離開時（成功、失敗、中斷）的還原：放回原檔、`repair`、確認只聽 loopback；確認後才移除防火牆規則，確認不了就停掉 `rsk-radius` 並保留規則。
+4. 改一個監聽為非 loopback，執行 `repair`，確認它失敗並停用 RADIUS。
+
+VM 中途重開機時腳本不會還原，這種情況要手動處理或還原快照。
+
+## 審查紀錄（Codex，經 `bridge ask`）
+- 部署／SSH／VM 情境與 `radiusctl`／`.bat` 兩批：要求修改；V2、V3、U1、U4、U5 的意見已併入上文。
+- 有線實驗（U3）那批被 bridge 的敏感內容檢查擋下，**未經審查**。
+- Codex 只看到貼上的程式碼，沒有看到測試架構；bridge 派工會帶入知識與使用者設定，不是乾淨執行者。
+
+## 審查時發現的既有缺陷（未修，待 owner 決定）
+本地網頁的作業若在背景執行中 panic，狀態停在 `running`，之後的作業都被拒絕，要重啟 `radiusctl`（`apps/radiusctl/src/local.rs` `start_job`）。
