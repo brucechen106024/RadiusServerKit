@@ -1,0 +1,30 @@
+// Single entry point for every offline check. Dev-only: not part of the product runtime.
+// Usage: node tests/run.js [--browser]   (--browser needs Playwright and a Chromium/Edge)
+const {spawnSync} = require("node:child_process");
+const path = require("node:path");
+
+const root = path.resolve(__dirname, "..");
+const linux = process.platform === "linux";
+const browser = process.argv.includes("--browser");
+
+// [name, command, args, reason it does not run here]
+const checks = [
+    ["format", "cargo", ["fmt", "--all", "--", "--check"]],
+    ["rust", "cargo", ["test", "--locked", "--workspace"]],
+    ["ui-dom", process.execPath, ["tests/test_ui_dom.js"]],
+    ["ui-browser", process.execPath, ["tests/test_ui_browser.js"], browser ? "" : "pass --browser"],
+    ["manage-baseline", "bash", ["tests/test_manage_baseline.sh"], linux ? "" : "needs Linux"],
+    ["helper-build", "cargo", ["build", "--locked", "-p", "rsk-helper"], linux ? "" : "needs Linux"],
+    ["pki", "bash", ["tests/test_pki.sh", "target/debug/rsk-helper"], linux ? "" : "needs Linux"],
+];
+
+const results = checks.map(([name, command, args, skip]) => {
+    if (skip) return [name, "NOT_RUN", skip];
+    console.log("\n== " + name);
+    const {status, error} = spawnSync(command, args, {cwd:root, stdio:"inherit"});
+    return status === 0 ? [name, "PASS", ""] : [name, "FAIL", error ? error.message : "exit " + status];
+});
+
+console.log("\n== summary");
+for (const [name, state, note] of results) console.log(state.padEnd(8) + name + (note ? "  (" + note + ")" : ""));
+process.exitCode = results.some(r => r[1] === "FAIL") ? 1 : 0;

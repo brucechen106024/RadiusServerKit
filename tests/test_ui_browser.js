@@ -1,25 +1,10 @@
 // Actual Chromium regression of the shared frontend with mocked HTTP APIs.
 // Dev-only: Node + Playwright + Chromium. No real SSH, sudo or remote deployment.
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
 const { chromium } = require("playwright");
-const dir = path.resolve(__dirname, "../webui");
-const file = name => fs.readFileSync(path.join(dir, name), "utf8");
-const profile = (host, letter) => ({host, username:"lab",port:22,fingerprint:"SHA256:"+letter.repeat(43)});
-const build = profile("192.0.2.1","A"), deploy = profile("192.0.2.2","B");
-const operations = [
-    {action:"check",role:"deploy",confirmation:false,privileged:false},
-    {action:"build-linux",role:"build",confirmation:true,privileged:false},
-    {action:"deploy",role:"deploy",confirmation:true,privileged:true},
-    {action:"status",role:"deploy",confirmation:false,privileged:false},
-];
-const config = {mode:"controller",version:"fixture",token:"test-token",profiles:{build,deploy},operations};
-function render(cfg) {
-    return file("index.html").replace("__RSK_STYLE__",file("styles.css"))
-        .replace("__RSK_SCRIPT__",file("app.js")).replace("__RSK_CONFIG__",JSON.stringify(cfg).replaceAll("<","\\u003c"));
-}
+const {build, deploy, controllerConfig:config, staleTarget, renderPage:render} = require("./support/ui_fixtures");
 let mode = "controller", job = {state:"idle"}, stale = false, posts = [], requests = [], serverBad = false;
 const server = http.createServer(async (req,res) => {
     requests.push([req.method,req.url]);
@@ -36,7 +21,7 @@ const server = http.createServer(async (req,res) => {
             for await (const chunk of req) parts.push(chunk);
             const data=JSON.parse(Buffer.concat(parts));
             posts.push(data);
-            if(stale)return reply(409,{error:"Target changed; refresh and review it"});
+            if(stale)return reply(409,staleTarget);
             job={state:"running"};
             return reply(202,job);
         }

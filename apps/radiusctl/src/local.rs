@@ -39,6 +39,11 @@ fn authenticated(h: &HeaderMap, app: &App) -> bool {
 fn err(code: StatusCode, msg: &str) -> Response {
     (code, Json(json!({"error":msg}))).into_response()
 }
+/// The WebUI goes by `code` (webui/app.js); the wording is free to change.
+fn target_changed() -> Response {
+    let body = json!({"code":"target_changed","error":"Target changed; refresh and review it"});
+    (StatusCode::CONFLICT, Json(body)).into_response()
+}
 async fn index(State(app): State<App>, headers: HeaderMap) -> Response {
     if !same_host(&headers, &app) {
         return err(StatusCode::FORBIDDEN, "Invalid host");
@@ -96,15 +101,10 @@ async fn start_job(
     let Some(reviewed) = req.reviewed_target.as_ref() else {
         return err(StatusCode::BAD_REQUEST, "Review the selected target first");
     };
-    let target = match load_profile(op == Operation::BuildLinux) {
+    let target = match load_profile(op.uses_build_profile()) {
         Ok(t) => match verify_target_snapshot(reviewed, t) {
             Ok(verified) => verified,
-            Err(_) => {
-                return err(
-                    StatusCode::CONFLICT,
-                    "Target changed; refresh and review it",
-                )
-            }
+            Err(_) => return target_changed(),
         },
         Err(_) => return err(StatusCode::BAD_REQUEST, "Run connect in CMD first"),
     };
@@ -209,6 +209,17 @@ mod tests {
             post("good", r#"{"action":"status","confirm":false}"#.into()).await;
         assert_eq!(status, 400);
         assert!(response.contains("Review the selected target first"));
+    }
+
+    #[tokio::test]
+    async fn stale_target_reply_carries_the_code_the_webui_checks() {
+        let response = target_changed();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["code"], "target_changed");
     }
 
     #[tokio::test(flavor = "multi_thread")]

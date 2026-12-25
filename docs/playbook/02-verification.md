@@ -212,3 +212,9 @@ git rev-parse --short HEAD; uname -r; . /etc/os-release; echo "$PRETTY_NAME"; sh
 - 改了程式就重跑；沒重跑的項目降為 `PARTIAL`，註明在哪個舊版本測的。
 - 狀態只用 `PASS`、`PASS（有限制）`、`PARTIAL`、`FAIL`、`BLOCKED`、`NOT_RUN`。
 - 用測試輔助工具部署，不等於驗過使用者實際執行的指令。兩者分開記。
+
+## 單一測試入口
+
+- 離線檢查一律走 `node tests/run.js [--browser]`（Windows 的 `verify.bat` 呼叫它）。新增檢查加在它的清單，不另寫啟動腳本。
+- WebUI 測試的假資料與頁面組裝放 `tests/support/ui_fixtures.js`，不要在各測試裡重抄。
+- `NOT_RUN` 不是通過：`manage-baseline` 與 `pki` 只在 Linux 執行。

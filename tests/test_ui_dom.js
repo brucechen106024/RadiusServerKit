@@ -1,18 +1,8 @@
 // Offline DOM/HTTP contract regression. Node only; no actual SSH or browser.
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
-const script = fs.readFileSync(path.join(__dirname,"../webui/app.js"),"utf8");
-const html = fs.readFileSync(path.join(__dirname,"../webui/index.html"),"utf8");
-const profile = (host, letter) => ({host,username:"lab",port:22,fingerprint:"SHA256:"+letter.repeat(43)});
-const build=profile("192.0.2.1","A"),deploy=profile("192.0.2.2","B");
-const config={mode:"controller",version:"test",token:"fixture",profiles:{build,deploy},operations:[
-    {action:"check",role:"deploy",confirmation:false,privileged:false},
-    {action:"build-linux",role:"build",confirmation:true,privileged:false},
-    {action:"deploy",role:"deploy",confirmation:true,privileged:true},
-    {action:"status",role:"deploy",confirmation:false,privileged:false},
-]};
+const {source, build, deploy, controllerConfig:config, staleTarget} = require("./support/ui_fixtures");
+const script = source("app.js"), html = source("index.html");
 class Node {
     constructor(tag) {this.tag=tag;this.children=[];this.value="";this.checked=false;this.disabled=false;this.hidden=false;this._text="";}
     set textContent(v){this._text=String(v);this.children=[];}
@@ -43,10 +33,10 @@ const reply=(status,data)=>({status,ok:status>=200&&status<300,json:async()=>dat
     let job={state:"idle"},posts=[],stale=false,failStatus=false;
     const local=make(config,async(url,opts)=>{
         assert.equal(url,"/api/job");
-        assert.equal(opts.headers["X-RSK-Token"],"fixture");
+        assert.equal(opts.headers["X-RSK-Token"],config.token);
         if(opts.method==="POST"){
             posts.push(JSON.parse(opts.body));
-            if(stale)return reply(409,{error:"Target changed; refresh and review it"});
+            if(stale)return reply(409,staleTarget);
             job={state:"running"};
             return reply(202,job);
         }

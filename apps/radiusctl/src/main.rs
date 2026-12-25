@@ -140,7 +140,7 @@ async fn run(cli: Cli) -> Result<u8> {
                 stdin.lock(),
             )?;
             let result = rsk_deploy::run_operation(
-                load_profile(op == Operation::BuildLinux)?,
+                load_profile(op.uses_build_profile())?,
                 op,
                 &cli.project,
                 cli.confirm,

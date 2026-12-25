@@ -22,7 +22,7 @@ fn controller_config(token: &str, deploy: Option<Target>, build: Option<Target>)
         .map(|op| {
             json!({
                 "action": op.action(),
-                "role": if op == Operation::BuildLinux { "build" } else { "deploy" },
+                "role": if op.uses_build_profile() { "build" } else { "deploy" },
                 "confirmation": op.needs_confirmation(),
                 "privileged": op.privileged(),
             })
@@ -63,7 +63,7 @@ mod tests {
             assert_eq!(row["privileged"], json!(op.privileged()));
             assert_eq!(
                 row["role"],
-                json!(if op == Operation::BuildLinux {
+                json!(if op.uses_build_profile() {
                     "build"
                 } else {
                     "deploy"

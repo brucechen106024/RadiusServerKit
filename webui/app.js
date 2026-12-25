@@ -102,7 +102,7 @@ function controller() {
                 $("state").textContent = "running";
             } else {
                 showJobOutput = false;
-                if (response.status === 409 && job.error === "Target changed; refresh and review it") profileInvalid = true;
+                if (response.status === 409 && job.code === "target_changed") profileInvalid = true;
                 showNotice(job.error || "Operation rejected");
                 connected = false;
             }

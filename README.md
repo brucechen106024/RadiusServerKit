@@ -22,6 +22,8 @@ From Windows CMD, extract source and enter directory.
     verify.bat
     build_release.bat
 
+verify.bat runs every offline check through `node tests/run.js` (same command on Ubuntu; `--browser` adds the Playwright test). Checks that did not run are listed as NOT_RUN, not as passed. Without Node.js it runs the Rust tests only.
+
 Get each SSH host SHA256 fingerprint independently at its physical or VM console:
     
     sudo ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub
