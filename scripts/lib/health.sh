@@ -25,6 +25,18 @@ refuse_radius(){
  echo "Under $CONF/raddb set each listener to loopback (ipaddr = 127.0.0.1, ipv6addr = ::1), then $1." >&2
  return "$stopped"
 }
+# An installation made before proxying was switched off keeps its own configuration. This only reads
+# it and the daemon's sockets; changing someone's configuration is left to them.
+warn_proxy(){
+ local file="$CONF/raddb/radiusd.conf" pid open="" on=0
+ [[ ! -f "$file" ]] || grep -Eq '^[[:space:]]*proxy_requests[[:space:]]*=[[:space:]]*no([[:space:]]|$)' "$file" || on=1
+ pid="$(systemctl show -p MainPID --value rsk-radius 2>/dev/null)" || pid=""
+ if [[ "$pid" =~ ^[1-9][0-9]*$ ]]; then
+  open="$(ss -H -lunp | awk -v pid="pid=$pid," 'index($0,pid){print $4}' | grep -Ev '^(127[.]0[.]0[.]1|\[::1\]|::1):' | grep -Ev ':(1812|1813)$')" || true
+ fi
+ [[ $on == 1 || -n $open ]] || return 0
+ echo "WARNING: FreeRADIUS proxying is still on${open:+: it listens on UDP ${open//$'\n'/ }}. Set proxy_requests = no in $file, then run repair." >&2
+}
 # A successful restart says nothing about RADIUS itself.
 # Returns 1 when the services are not healthy and 2 when RADIUS is reachable beyond loopback.
 restart_checked(){
@@ -33,6 +45,7 @@ restart_checked(){
  for unit in "${UNITS[@]}"; do systemctl is-active "$unit" >/dev/null || return 1; done
  wait_radius || return 1
  if radius_exposed; then refuse_radius "run repair" || true; return 2; fi
+ warn_proxy
  systemctl enable "${UNITS[@]}"
 }
 show_status(){

@@ -20,3 +20,7 @@ expect_status 1 activate_release "$two"; says "service startup failed"; points c
 record systemctl
 running_one; touch "$one/.unverified"; expect_status 0 activate_release "$two"
 [[ ! -e "$BASE/previous" ]] || fail "unverified release kept as previous"
+# Updating an installation that still proxies succeeds, and says what is left to do.
+running_one; rm -f "$BASE/previous"
+mkdir -p "$CONF/raddb"; echo 'proxy_requests = yes' > "$CONF/raddb/radiusd.conf"
+expect_status 0 activate_release "$two"; says "WARNING: FreeRADIUS proxying"; points current "$two"

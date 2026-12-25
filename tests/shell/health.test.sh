@@ -47,3 +47,27 @@ systemctl(){ if [[ "${FAIL_SERVICE:-}" == "$2" ]]; then echo inactive; return 3;
 expect_status 0 show_status; says "Health: PASS"; says test-version
 FAIL_SERVICE=mariadb; expect_status 1 show_status; says "Health: FAIL"; unset FAIL_SERVICE
 touch "$BASE/current/.unverified"; expect_status 1 show_status; says "repair or rollback"
+
+# An installation from before proxy_requests = no keeps its configuration: say so, change nothing.
+record systemctl
+systemctl(){ [[ "$1" != show ]] || echo 42; }
+sockets(){
+ printf 'UNCONN 0 0 127.0.0.1:1812 0.0.0.0:* users:(("freeradius",pid=42,fd=7))\n' > "$TMP/sockets"
+ [[ $# == 0 ]] || printf 'UNCONN 0 0 %s *:* users:(("%s",pid=%s,fd=9))\n' "$@" >> "$TMP/sockets"
+ ss(){ cat "$TMP/sockets"; }
+}
+mkdir -p "$CONF/raddb"; echo 'proxy_requests = yes' > "$CONF/raddb/radiusd.conf"
+sockets 0.0.0.0:40000 freeradius 42 '[::]:50000' freeradius 42
+expect_status 0 restart_checked
+says "WARNING: FreeRADIUS proxying"; says "0.0.0.0:40000 \[::\]:50000"; says "proxy_requests = no"; says "run repair"
+[[ "$(cat "$CONF/raddb/radiusd.conf")" == 'proxy_requests = yes' ]] || fail "existing configuration rewritten"
+# Not set at all means on.
+: > "$CONF/raddb/radiusd.conf"; sockets
+expect_status 0 restart_checked; says "WARNING: FreeRADIUS proxying"
+# The setting is right but the running daemon still has the socket.
+echo ' proxy_requests = no' > "$CONF/raddb/radiusd.conf"; sockets 0.0.0.0:40000 freeradius 42
+expect_status 0 restart_checked; says "0.0.0.0:40000"
+# Other processes' sockets are not ours to judge.
+sockets 0.0.0.0:40000 dnsmasq 7
+expect_status 0 restart_checked
+! grep -q WARNING "$TMP/out" || fail "warned about another process"

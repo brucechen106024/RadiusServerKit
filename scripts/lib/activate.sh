@@ -39,4 +39,5 @@ fi
 rm -f "$release/.unverified"
 if has_old; then ln -sfn "$old" "$BASE/previous"; fi
 installed=1
+warn_proxy
 }
