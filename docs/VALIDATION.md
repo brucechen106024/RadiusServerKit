@@ -139,3 +139,8 @@ Do not represent project as fully complete until all claimed capabilities pass r
 - Windows 164 項、VM 162 項 Rust 測試、shell 區塊、管理腳本分派、PKI 通過。
 - 未涵蓋：終端機的密碼提示（需要人操作）、在還原的快照上跑一鍵部署。
 - 既有缺陷，未修：`report` 指令不使用 sudo，但 `/var/lib/radiusserverkit/reports` 只有 root 與 `rskweb` 能讀；一般 SSH 帳號得到空白結果且結束碼 0。網頁的報告清單正常。
+
+## 2026-12-25 `report` 改用 sudo（`9a65a21`，測試 VM）
+- 上述 `report` 缺陷已修：需要 sudo；目錄讀不到時報錯；不佔部署鎖。
+- Windows 164 項 Rust 測試、VM shell 區塊與管理腳本分派通過。部署後 `report` 列出報告，沒給密碼時回報需要 sudo。
+
