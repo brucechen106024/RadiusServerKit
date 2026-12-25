@@ -29,7 +29,8 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 ## Limits
 - No VM snapshot or clone has been confirmed. Fault injection ran on the lab VM with the config restored afterwards.
 - Product path: on 2026-12-25 the owner ran `deploy.bat --confirm --interactive` over the existing install and typed the sudo password; it completed. Checked afterwards: four units active, listeners loopback only, installed binaries and scripts match the hashes below, `previous` is the release before, no `.unverified` mark.
-- Product-path labs, final reboot, `radiusctl tunnel` login and browser trust were not run at this candidate.
+- Reboot: the VM booted at 04:20 on 2026-12-25, after that deploy. All four units were active and enabled, listeners loopback only, and HTTPS answered 401 without a login. Labs were not rerun after the reboot.
+- Product-path labs, `radiusctl tunnel` login and browser trust were not run at this candidate.
 - Initial admin password: not reset; the initial password file is still present.
 - Stored lab sudo password used by the local test helper: not removed (owner instruction).
 - Lab: one client, a namespace ICMP gate, not a switch port, bridge or VLAN. Direct EAP-TLS is positive only. `packet_evidence` checks that EAPOL, Access-Accept, Access-Reject and ICMP request and reply are present, not their order or attribution.
