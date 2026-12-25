@@ -17,3 +17,15 @@ forget; expect_status 0 install_packages 0
 grep -q '^apt-get install .*policy=none$' "$CALLS" || fail "an update needs no policy file"
 : > "$POLICY"; expect_status 2 install_packages 1; says "manual review"
 [[ -e "$POLICY" ]] || fail "someone else's policy file removed"
+
+# A production install brings only what the services run with. Test tools come with lab-setup, and
+# a hostapd that is already there belongs to someone else.
+rm -f "$POLICY"; forget; expect_status 0 install_packages 1
+installed="$(grep '^apt-get install' "$CALLS")"
+for need in freeradius freeradius-utils freeradius-mysql mariadb-server nginx apache2-utils openssl iproute2; do
+ [[ " $installed " == *" $need "* ]] || fail "production package missing: $need"
+done
+for lab_only in hostapd wpasupplicant nftables tcpdump tshark iputils-ping eapoltest; do
+ [[ " $installed " != *" $lab_only "* ]] || fail "lab tool installed for production: $lab_only"
+done
+! grep -q hostapd "$CALLS" || fail "a production install touched hostapd"

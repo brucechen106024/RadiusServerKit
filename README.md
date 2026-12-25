@@ -55,7 +55,7 @@ The first connection uses OpenSSH console prompt. A dedicated per-target Ed25519
 
 Windows PowerShell may alter non-ASCII characters in piped text. Privileged remote commands give up after 1900 s; the remote state is then unknown.
 
-**One command.** `provision.bat` checks the built files, enrolls the deployment host, runs `check`, deploys, checks `status`, installs the lab tools, runs the direct and wired tests and checks `status` again. It stops at the first failure and names the steps that did not run. It installs the lab tools and runs the lab tests; for a production host use `deploy` alone. It does not take `--interactive`.
+**One command.** `provision.bat` checks the built files, enrolls the deployment host, runs `check`, deploys, checks `status`, installs the lab tools, runs the direct and wired tests and checks `status` again. It stops at the first failure and names the steps that did not run. Because it adds the lab tools, use `deploy` alone for a production host: that installs only what the services need. It does not take `--interactive`.
 
     provision.bat --confirm --host DEPLOY_HOST_IP --username ubuntu --fingerprint SHA256:VERIFIED_DEPLOY_FINGERPRINT
 
