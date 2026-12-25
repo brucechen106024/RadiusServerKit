@@ -120,12 +120,18 @@ mod dispatch_tests {
     #[test]
     fn privileged_operations_go_through_sudo() {
         let script = "bash /opt/radiusserverkit/current/scripts/manage.sh";
-        for op in [Operation::Repair, Operation::Rollback, Operation::Uninstall] {
+        for op in [
+            Operation::Repair,
+            Operation::Rollback,
+            Operation::Uninstall,
+            // The reports are readable by root and the web service only.
+            Operation::Report,
+        ] {
             let remote = FakeRemote::new();
             run(&remote, op, Path::new(".")).unwrap();
             assert_eq!(remote.calls(), [format!("sudo {script} {}", op.action())]);
         }
-        for op in [Operation::Status, Operation::Report] {
+        for op in [Operation::Status] {
             let remote = FakeRemote::new();
             run(&remote, op, Path::new(".")).unwrap();
             assert_eq!(remote.calls(), [format!("{script} {}", op.action())]);

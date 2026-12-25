@@ -60,10 +60,7 @@ impl Operation {
         )
     }
     pub fn privileged(self) -> bool {
-        !matches!(
-            self,
-            Self::Check | Self::Status | Self::Report | Self::BuildLinux
-        )
+        !matches!(self, Self::Check | Self::Status | Self::BuildLinux)
     }
 }
 
@@ -94,7 +91,7 @@ mod tests {
         );
         assert_eq!(
             pick(|op| !op.privileged()),
-            ["check", "status", "build-linux", "report"]
+            ["check", "status", "build-linux"]
         );
         assert_eq!(pick(Operation::uses_build_profile), ["build-linux"]);
     }

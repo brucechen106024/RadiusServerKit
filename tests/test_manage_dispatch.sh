@@ -30,6 +30,12 @@ manage(){ bash "$TMP/manage.sh" "$@"; }
 expect_status 0 manage status; says "Health: PASS"
 FAIL_SERVICE=rsk-radius; export FAIL_SERVICE; expect_status 1 manage status; says "Health: FAIL"; unset FAIL_SERVICE
 expect_status 0 manage report
+# A report needs no deployment lock: one can be read while a deployment runs.
+( flock 9; expect_status 0 manage report ) 9>"$TMP/test.lock" || fail "report waited for the lock"
+# Root is checked before the reports are read.
+sed -e "s|^BASE=.*|BASE=$BASE|" -e "s|^CONF=.*|CONF=$CONF|" -e "s|^DATA=.*|DATA=$DATA|" \
+    "$ROOT/scripts/manage.sh" > "$TMP/guarded.sh"
+if [[ $EUID != 0 ]]; then expect_status 2 bash "$TMP/guarded.sh" report; says "Root required"; fi
 expect_status 0 manage test
 [[ "$(cat "$CALLS")" == $'lab-direct\nlab-wired' ]] || fail "the suite did not reach the helper"
 forget; expect_status 2 manage lab-wireless
