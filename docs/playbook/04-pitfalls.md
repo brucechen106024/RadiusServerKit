@@ -73,7 +73,7 @@ listen {
 }
 ```
 
-不做代理時，在 `radiusd.conf` 設定（本專案只在隔離 namespace 驗過它會消除多出的埠，尚未套用到正式設定）：
+不做代理時，在 `radiusd.conf` 設定（新安裝由產品寫入；舊安裝保留原設定，部署與 `repair` 只印出警告）：
 
 ```text
 proxy_requests = no

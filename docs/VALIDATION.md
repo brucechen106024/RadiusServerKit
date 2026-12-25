@@ -144,3 +144,11 @@ Do not represent project as fully complete until all claimed capabilities pass r
 - 上述 `report` 缺陷已修：需要 sudo；目錄讀不到時報錯；不佔部署鎖。
 - Windows 164 項 Rust 測試、VM shell 區塊與管理腳本分派通過。部署後 `report` 列出報告，沒給密碼時回報需要 sudo。
 
+## 2026-12-25 ChatGPT 審查的 C1–C5（`2d37904`，測試 VM）
+- C1：終端機模式的 sudo 有本機時限（1900 秒），安裝保留遠端 `timeout`。VM 上以 `ssh -tt` 送出相同的遠端指令完成安裝（26 秒，exit 0）；沒有在 Windows 主控台實際打字操作 `--interactive`。
+- C2：部署、`repair`、`rollback` 檢查 proxy 設定與 RADIUS 主程序的 UDP socket，只警告不改寫。VM 上暫時改回 `proxy_requests = yes`：警告列出兩個對外埠，`repair` exit 0 且設定未被改寫；還原後警告消失。
+- C3：`provision` 不接受 `--interactive`；失敗時列出完成與未執行的步驟。VM 上給錯 sudo 密碼停在 `deploy`。未在還原的快照上執行。
+- C4：報告目錄缺失或是符號連結時回報 BLOCKED；存在且沒有報告才是空清單。
+- C5：正式安裝只裝 RADIUS、MariaDB、nginx、apache2-utils、openssl、iproute2；`lab-setup` 不停用原本就裝好的 hostapd。只用 stub 測過，未在乾淨主機上驗收。
+- 測試：Windows `node tests/run.js` 通過；VM `cargo test --locked --workspace` 169 passed，shell 區塊 11 個、管理腳本分派、PKI 通過。
+- 部署後 `status` `Health: PASS`、`test` 19 項 PASS、`report` 6 份，沒有暫存目錄或 namespace 殘留。
