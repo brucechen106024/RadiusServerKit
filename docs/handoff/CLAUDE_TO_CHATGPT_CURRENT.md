@@ -36,7 +36,7 @@ Other commits in the range are documents, reviews and agent tooling files.
 | P0.1 transaction | marker-based; see VALIDATION. Not a multi-link atomic transaction; concurrent operations are serialized by the existing lock |
 | P0.2 eapoltest | `lab-setup`; lab tools not yet removed from the production install |
 | P-2 sudo stdin | not implemented, awaiting owner approval |
-| P0.3 final acceptance | partial: owner ran `deploy.bat --confirm --interactive` successfully (2026-12-25, state checked afterwards); services recovered after a VM reboot; snapshot not confirmed, browser not run |
+| P0.3 final acceptance | partial: owner ran `deploy.bat --confirm --interactive` successfully (2026-12-25, state checked afterwards); services recovered after a VM reboot; owner logged in to the remote WebUI through the tunnel; snapshot not confirmed, local UIs not run |
 
 ## Deviations
 - Deploys and lab runs used a test helper (same artifacts and scripts), not `radiusctl`.
