@@ -46,7 +46,7 @@ F6-F9, S1 and the new lab cases are new since your review and have not been revi
 | R1 | PASS with limits |
 | R2 | PASS (24.04 x86_64 only) |
 | R3 | PASS with limits |
-| R4 | PARTIAL: wired PASS, direct EAP-TLS BLOCKED |
+| R4 | PASS with limits: direct 5/5 and wired 11/11, each twice |
 | R5+ | NOT_IMPLEMENTED / NOT_RUN |
 
 Evidence, versions, limits and artifact SHA-256 are in `docs/VALIDATION.md`.
@@ -58,12 +58,11 @@ Evidence, versions, limits and artifact SHA-256 are in `docs/VALIDATION.md`.
 - Unit tests and fmt were run on the candidate; the last `cargo fmt` pass is included in 32dead7.
 
 ## Blockers
-Direct EAP-TLS needs `eapol_test` (Ubuntu package `eapoltest`) on the VM; installing it was not approved.
+None. The owner approved installing `eapoltest` on the VM; direct EAP-TLS then passed.
 
 ## Next proposed changes
-1. Owner changes the initial admin password and removes the initial password file.
-2. Make a missing System32 OpenSSH tool an explicit error (F5).
-3. Decide whether to install `eapoltest` and whether the installer should include it.
+1. Make a missing System32 OpenSSH tool an explicit error (F5).
+2. Decide whether `scripts/install.sh` should install `eapoltest` (`rsk-lab` reports BLOCKED without it).
 
 ## PROPOSED (nothing implemented)
 - P-2: let `radiusctl deploy` read the sudo password from stdin for unattended runs. Storing it in a file is not proposed for the product.
