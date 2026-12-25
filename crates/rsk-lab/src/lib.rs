@@ -25,6 +25,15 @@ const TOOLS: &[&str] = &[
     "eapol_test",
     "tshark",
 ];
+/// The supplicant only says that EAP failed; the RADIUS log has to name the certificate.
+fn certificate_rejected(supplicant_log: &str, radius_log: &str) -> bool {
+    supplicant_log.contains("CTRL-EVENT-EAP-FAILURE")
+        && radius_log.contains("Alert write:fatal:unknown CA")
+}
+/// A crashed authenticator also reports no authorized station, so it must still be answering.
+fn stayed_denied(authenticator_alive: bool, authorized: bool) -> bool {
+    authenticator_alive && !authorized
+}
 fn ns(net: &str, args: &[&str]) -> Command {
     let mut c = Command::new("ip");
     c.args(["netns", "exec", net]).args(args);
@@ -345,6 +354,23 @@ impl Lab {
             .map(|x| x.exit_code == 0 && x.stdout.contains("[AUTHORIZED]"))
             .unwrap_or(false)
         };
+        let alive = || {
+            capture(&mut ns(
+                &a,
+                &[
+                    "hostapd_cli",
+                    "-p",
+                    hdir.to_str().unwrap_or(""),
+                    "-i",
+                    "rska0",
+                    "ping",
+                ],
+            ))
+            .is_ok_and(|x| x.stdout.contains("PONG"))
+        };
+        // In the negative cases the gate follows the authenticator, so that a wrong
+        // authorization lets the ping through and fails the data-plane case.
+        let follow = || gate(authorized());
         let pass = wait(|| authorized(), 30);
         self.case(
             "wired_eap_tls",
@@ -358,8 +384,8 @@ impl Lab {
                 &c,
                 &["wpa_cli", "-p", strp(&wdir)?, "-i", "rskc0", "logoff"],
             ));
-            let deauth = wait(|| !authorized(), 15);
-            gate(false)?;
+            let deauth = wait(|| stayed_denied(alive(), authorized()), 15);
+            follow()?;
             self.case("logoff_authenticator", deauth, "Authenticator deauthorized");
             self.case("logoff_data_plane", !ping(), "Private ICMP blocked");
         } else {
@@ -399,12 +425,15 @@ impl Lab {
         .replace("/pki/client.key", "/rogue.key");
         fs::write(&rogue, text)?;
         self.restart_authenticator(&a, "hostapd-rogue", &h, &hdir)?;
-        let rejected = self.attempt(&c, "rogue", &rogue, "CTRL-EVENT-EAP-FAILURE")?;
+        self.attempt(&c, "rogue", &rogue, "CTRL-EVENT-EAP-FAILURE")?;
+        let read = |name: &str| fs::read_to_string(self.dir.join(name)).unwrap_or_default();
+        let rejected = certificate_rejected(&read("rogue.log"), &read("radius.log"));
         self.case(
             "untrusted_client_rejected",
-            rejected && !authorized(),
-            "EAP failure and no authorization",
+            rejected && stayed_denied(alive(), authorized()),
+            "Server reported unknown CA and never authorized",
         );
+        follow()?;
         self.case(
             "untrusted_client_data_plane",
             !ping(),
@@ -421,9 +450,10 @@ impl Lab {
         thread::sleep(Duration::from_secs(15));
         self.case(
             "radius_down_not_authorized",
-            tried && !authorized(),
+            tried && stayed_denied(alive(), authorized()),
             "Attempt started but never authorized",
         );
+        follow()?;
         self.case("radius_down_data_plane", !ping(), "Private ICMP blocked");
         Ok(())
     }
@@ -550,4 +580,29 @@ fn save_report(report: &Report) -> Result<()> {
     capture(Command::new("chown").args(["root:rskweb", strp(&file)?]))?.ensure("report owner")?;
     capture(Command::new("chmod").args(["640", strp(&file)?]))?.ensure("report mode")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod verdict_tests {
+    use super::*;
+
+    const FAILURE: &str = "rskc0: CTRL-EVENT-EAP-FAILURE EAP authentication failed";
+    const UNKNOWN_CA: &str = "(11) eap_tls: ERROR: (TLS) TLS - Alert write:fatal:unknown CA";
+
+    #[test]
+    fn certificate_rejection_needs_the_server_to_say_so() {
+        assert!(certificate_rejected(FAILURE, UNKNOWN_CA));
+        assert!(!certificate_rejected(
+            FAILURE,
+            "Info: Ready to process requests"
+        ));
+        assert!(!certificate_rejected("", UNKNOWN_CA));
+    }
+
+    #[test]
+    fn a_dead_authenticator_proves_nothing() {
+        assert!(stayed_denied(true, false));
+        assert!(!stayed_denied(false, false));
+        assert!(!stayed_denied(true, true));
+    }
 }
