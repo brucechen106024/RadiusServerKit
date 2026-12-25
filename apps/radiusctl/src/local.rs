@@ -94,7 +94,13 @@ async fn start_job(
     let job = app.job.clone();
     let project = app.project.clone();
     tokio::task::spawn_blocking(move || {
-        let result = rsk_deploy::run_operation(target, op, &project, req.confirm, false);
+        let result = rsk_deploy::run_operation(
+            target,
+            op,
+            &project,
+            req.confirm,
+            rsk_core::SudoAuth::NonInteractive,
+        );
         if let Ok(mut j) = job.lock() {
             *j = match result {
                 Ok(v) => json!({"state":if v.exit_code==0{"done"}else{"failed"},"result":v}),

@@ -1,11 +1,49 @@
 //! OpenSSH adapter. SSH implementation is delegated to the OS tool, not reimplemented.
 use anyhow::{anyhow, bail, Result};
-use rsk_core::{capture, capture_input, remote_command, state_dir, Outcome, Target};
+use rsk_core::{
+    capture, capture_deadline, capture_input, remote_command, state_dir, Outcome, SudoAuth, Target,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::Duration,
 };
+
+/// How long to wait for a privileged remote command before giving up on it.
+const LOCAL_LIMIT: Duration = Duration::from_secs(1900);
+
+/// The remote command line for a privileged operation. The password is never part of it.
+pub fn sudo_command(args: &[&str], password: bool, remote_timeout: bool) -> String {
+    let mut all = vec!["env", "LC_ALL=C", "sudo"];
+    if password {
+        // -k: a cached authorization must not make a wrong password look right.
+        all.extend(["-S", "-k", "-p", ""]);
+    } else {
+        all.push("-n");
+    }
+    all.push("--");
+    if remote_timeout {
+        all.extend(["timeout", "--kill-after=60", "1800"]);
+    }
+    if password {
+        // If sudo did not need the password, the script must still not be able to read it.
+        all.extend(["sh", "-c", "exec </dev/null; exec \"$@\"", "sh"]);
+    }
+    all.extend_from_slice(args);
+    remote_command(&all)
+}
+/// A fixed message when sudo itself refused; its own output is not passed on.
+pub fn sudo_failure(stderr: &str) -> Option<&'static str> {
+    if stderr.contains("sudo: a password is required") {
+        Some("sudo needs a password: use --interactive or --sudo-password-stdin, or fill in the password field")
+    } else if stderr.contains("incorrect password attempt") || stderr.contains("no password was provided")
+    {
+        Some("sudo authentication failed")
+    } else {
+        None
+    }
+}
 
 /// On Windows always use the built-in OpenSSH client. A PATH lookup can pick another build (for
 /// example the one shipped with Git), which parses the quoted options differently.
@@ -300,6 +338,47 @@ impl Ssh {
         all.extend_from_slice(args);
         capture(cmd.arg("-T").arg(self.host()).arg(remote_command(&all)))
     }
+    /// Runs a privileged command. `remote_timeout` is only for scripts that restore themselves.
+    pub fn exec_sudo(
+        &self,
+        args: &[&str],
+        auth: &SudoAuth,
+        remote_timeout: bool,
+    ) -> Result<Outcome> {
+        let password = match auth {
+            SudoAuth::Interactive => {
+                self.exec_interactive(args, true)?;
+                return Ok(Outcome {
+                    exit_code: 0,
+                    stdout: "Interactive operation finished".into(),
+                    stderr: String::new(),
+                });
+            }
+            SudoAuth::Password(password) => Some(password),
+            SudoAuth::NonInteractive => None,
+        };
+        let mut cmd = openssh("ssh")?;
+        self.options(&mut cmd, false, true)?;
+        cmd.arg("-T")
+            .arg(self.host())
+            .arg(sudo_command(args, password.is_some(), remote_timeout));
+        let line = password.map(|p| p.line());
+        let mut out = capture_deadline(
+            &mut cmd,
+            line.as_ref().map_or(&[][..], |l| l.as_slice()),
+            LOCAL_LIMIT,
+        )?;
+        if let Some(password) = password {
+            out.stdout = password.redact(&out.stdout);
+            out.stderr = password.redact(&out.stderr);
+        }
+        if out.exit_code != 0 {
+            if let Some(message) = sudo_failure(&out.stderr) {
+                bail!("{message}");
+            }
+        }
+        Ok(out)
+    }
     pub fn exec_interactive(&self, args: &[&str], sudo: bool) -> Result<()> {
         let mut cmd = openssh("ssh")?;
         self.options(&mut cmd, false, true)?;
@@ -528,5 +607,44 @@ mod failure_tests {
         let _ = fs::remove_dir_all(&dir);
         let error = result.expect_err("no host key was read").to_string();
         assert!(error.contains("Could not read the SSH host key"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod sudo_tests {
+    use super::*;
+
+    #[test]
+    fn password_command_shuts_stdin_for_the_script() {
+        assert_eq!(
+            sudo_command(&["bash", "/x.sh"], true, false),
+            "'env' 'LC_ALL=C' 'sudo' '-S' '-k' '-p' '' '--' 'sh' '-c' 'exec </dev/null; exec \"$@\"' 'sh' 'bash' '/x.sh'"
+        );
+    }
+    #[test]
+    fn command_without_password_uses_sudo_n() {
+        assert_eq!(
+            sudo_command(&["bash", "/x.sh"], false, false),
+            "'env' 'LC_ALL=C' 'sudo' '-n' '--' 'bash' '/x.sh'"
+        );
+    }
+    #[test]
+    fn install_is_wrapped_in_timeout() {
+        for password in [true, false] {
+            let command = sudo_command(&["bash", "/x.sh"], password, true);
+            assert!(command.contains("'--' 'timeout' '--kill-after=60' '1800' "), "{command}");
+        }
+    }
+    #[test]
+    fn sudo_failures_are_recognised() {
+        for stderr in [
+            "sudo: no password was provided\nsudo: 1 incorrect password attempt\n",
+            "Sorry, try again.\nsudo: 1 incorrect password attempt\n",
+        ] {
+            assert_eq!(sudo_failure(stderr), Some("sudo authentication failed"), "{stderr}");
+        }
+        let needed = sudo_failure("sudo: a password is required\n").unwrap();
+        assert!(needed.contains("--sudo-password-stdin"), "{needed}");
+        assert_eq!(sudo_failure("FAIL: RADIUS is not listening"), None);
     }
 }
