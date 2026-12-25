@@ -91,7 +91,7 @@ ssh -T <host> env LC_ALL=C sudo -S -k -p '' -- [timeout --kill-after=60 1800] sh
 PowerShell 使用範例（密碼不進指令列與歷史）：
 
 ```powershell
-(Get-Credential -UserName sw -Message sudo).GetNetworkCredential().Password |
+(Get-Credential -UserName '<任意名稱>' -Message sudo).GetNetworkCredential().Password |
   .\radius.bat lab-preflight --sudo-password-stdin
 ```
 
@@ -126,7 +126,7 @@ Windows PowerShell 傳給程式的非 ASCII 字元可能被改寫；密碼含非
 - WebUI：錯誤的 token、超大主體、格式錯誤的 JSON 不外洩內容。
 - 介面的「欄位是否送出密碼」判斷。
 
-實機（192.168.88.128）：
+實機（<伺服器>）：
 - 命令列自動模式成功：`lab-preflight`，再做一次 `deploy`。使用您先前授權我讀取的實驗機密碼（`config/targets.json`），經 stdin 傳入，不顯示、不進指令列或文件。
 - 錯誤與空密碼失敗（用假密碼）。
 - 免密碼情境下腳本讀不到 stdin：用單元測試驗指令結構，不改伺服器的 sudoers。
