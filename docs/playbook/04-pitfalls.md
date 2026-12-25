@@ -14,6 +14,20 @@
 | 腳本在 Linux 出現 `$'\r': command not found` | CRLF | `.gitattributes` 設 `*.sh text eol=lf` |
 | 使用者執行指令只得到「需要確認」 | 給的步驟漏了必要參數 | 步驟寫完整指令 |
 
+## 密碼與遠端 sudo
+
+用 stdin 給遠端 sudo 密碼時，讓腳本讀不到它（主機免密碼時 sudo 不會讀走），並忽略快取授權：
+
+```bash
+ssh -T user@host "sudo -S -k -p '' -- sh -c 'exec </dev/null; exec \"\$@\"' sh bash /path/script.sh"
+```
+
+| 症狀 | 原因 | 處理 |
+|---|---|---|
+| 遮蔽後的輸出反而看得出密碼 | 短密碼出現在一般單字裡，被整批換掉 | 不要靠字串取代；若要做，只處理夠長的密碼 |
+| 錯的密碼看似成功 | sudo 快取授權 | 加 `-k` |
+| WebUI 錯誤訊息帶出密碼 | JSON 解析錯誤會引用原始內容 | 回固定訊息 |
+
 ## Windows
 
 | 症狀 | 原因 | 處理 |
@@ -21,6 +35,8 @@
 | SSH 參數解析異常 | `PATH` 先找到 Git 附的 `ssh.exe` | 固定用 `%SystemRoot%\System32\OpenSSH\ssh.exe`，用 `where ssh` 檢查 |
 | `ssh-keyscan` 回 `unsupported KEX method sntrup761x25519` | Windows 內建 OpenSSH 9.5 的 `ssh-keyscan` 與 Ubuntu 24.04 協商失敗 | 用 `ssh -o StrictHostKeyChecking=accept-new -o PreferredAuthentications=none` 取金鑰到暫存檔，再比對帶外指紋 |
 | `.bat` 出現「不是內部或外部命令」的亂碼 | UTF-8 中文註解被 codepage 950 解析 | `.bat` 只用 ASCII |
+| 打包出的 `.zip` 打不開 | `PATH` 先找到 Git 的 GNU `tar`，產出的其實是 tar 檔 | 固定用 `%SystemRoot%\System32\tar.exe`，打包後用解壓工具驗一次 |
+| 重導向輸出時指令像當掉 | 只看 stdin 是終端機就進互動模式，`ssh -t` 的密碼提示跑進檔案 | stdin 與 stdout 都是終端機才互動 |
 | 代理的 shell 找不到 `cargo` | 子行程的 `PATH` 沒有工具鏈目錄 | 見下方 |
 | 從 Git Bash 呼叫 `.bat` 失敗或卡住 | 環境設了 `NoDefaultCurrentDirectoryInExePath`，且 stdin 開著 | 見下方 |
 

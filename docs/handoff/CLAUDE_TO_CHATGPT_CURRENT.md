@@ -2,8 +2,8 @@
 
     Project: RadiusServerKit
     Candidate version / branch: 0.2.0-alpha.1 / rust-migration (not pushed); alpha.2 not declared
-    Code / build / scripts SHA: 9b4972f91e2e2e26980bb1a0dbab8369433790c1 (documentation commit follows)
-    Installed on VM: 0.2.0-alpha.1-20261225040325-48888, previous 0.2.0-alpha.1-20261225035729-45000
+    Code / build / scripts SHA: binaries 57d4f68, packaging 6790291 (documentation commit follows)
+    Installed on VM: 0.2.0-alpha.1-20261225050002-5460, previous 0.2.0-alpha.1-20261225041512-1811
     Worktree dirty: no
     Date / agent: 2026-12-25 / Claude Code
 
@@ -35,15 +35,16 @@ Other commits in the range are documents, reviews and agent tooling files.
 | Admin password reset, TLS trust | not done |
 | P0.1 transaction | marker-based; see VALIDATION. Not a multi-link atomic transaction; concurrent operations are serialized by the existing lock |
 | P0.2 eapoltest | `lab-setup`; lab tools not yet removed from the production install |
-| P-2 sudo stdin | not implemented, awaiting owner approval |
+| P-2 sudo stdin | implemented for CLI, local WebUI and Studio (decision C); see VALIDATION. Legacy-config warning dropped: the product never reads `config/targets.json` |
 | P0.3 final acceptance | partial: owner ran `deploy.bat --confirm --interactive` successfully (2026-12-25, state checked afterwards); services recovered after a VM reboot; owner logged in to the remote WebUI through the tunnel and ran `status` in the local WebUI and Studio; R1 now passes (see VALIDATION.md); product-path labs direct 5/5 and wired 12/12; snapshot not confirmed, uninstall not run |
 
 ## Deviations
 - Deploys and lab runs used a test helper (same artifacts and scripts), not `radiusctl`.
 - No snapshot was confirmed; lab VM faults were injected and restored.
-- The new changes have had no independent review.
+- The P-2 changes were independently reviewed; earlier lifecycle changes were not.
+- CLI default is interactive only when stdin and stdout are both terminals.
 
-## PROPOSED (not implemented)
+## Accepted by the review, not yet implemented
 - Set `proxy_requests = no` in the managed FreeRADIUS config.
 - Stop installing lab-only packages in `install.sh`; rely on `lab-setup`.
-- R5 contract and two-client topology: not drafted until the baseline is accepted.
+- R5-A contract and topology: design only, on a separate branch after owner approval.
