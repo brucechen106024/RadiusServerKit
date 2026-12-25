@@ -117,3 +117,5 @@ Do not represent project as fully complete until all claimed capabilities pass r
 - `uninstall` 後重新部署、RADIUS 暴露時停用、管理密碼登入網頁通過（見流程測試計畫）。
 - 本地與 VM 網頁可用。全新機器首次安裝未驗證。
 
+## 2026-12-25 遠端指令逾時與監聽提示（`534a7da`，測試 VM）
+- Rust 149 項、shell 區塊、管理腳本分派、PKI 通過；建置、部署、`status`、直接與有線認證通過。
