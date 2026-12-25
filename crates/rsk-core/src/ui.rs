@@ -4,7 +4,14 @@ use serde_json::{json, Value};
 
 const TEMPLATE: &str = include_str!("../../../webui/index.html");
 const STYLE: &str = include_str!("../../../webui/styles.css");
-const SCRIPT: &str = include_str!("../../../webui/app.js");
+// The order matters: common declares the page helpers, main starts the page.
+const SCRIPT: &str = concat!(
+    include_str!("../../../webui/js/common.js"),
+    include_str!("../../../webui/js/policy.js"),
+    include_str!("../../../webui/js/controller.js"),
+    include_str!("../../../webui/js/server.js"),
+    include_str!("../../../webui/js/main.js"),
+);
 
 fn render(config: Value) -> String {
     // JSON embedded in an inert script element must not contain HTML tag delimiters.

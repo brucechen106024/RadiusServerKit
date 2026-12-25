@@ -6,15 +6,17 @@ const windows = {linux:false, hasLinuxTarget:true};
 const names = result => result.checks.filter(check => !check[3]).map(check => check[0]);
 const command = result => result.checks.map(check => [check[1], ...check[2]].join(" "));
 
+const units = ["webui::common", "webui::controller", "webui::main", "webui::policy", "webui::server"];
+
 // No block: everything that can run here.
-assert.deepEqual(names(plan([], windows)), ["format", "rust", "linux-typecheck", "runner", "ui-dom"]);
+assert.deepEqual(names(plan([], windows)), ["format", "rust", "linux-typecheck", "runner", ...units, "ui-dom"]);
 assert.ok(names(plan(["--browser"], windows)).includes("ui-browser"));
 
 // One module of one crate runs only its own tests.
 assert.deepEqual(command(plan(["rsk-ssh::hostkey"], windows)), ["cargo test --locked -p rsk-ssh hostkey::"]);
 assert.deepEqual(command(plan(["rsk-pki"], windows)), ["cargo test --locked -p rsk-pki"]);
-assert.deepEqual(names(plan(["webui"], windows)), ["ui-dom"]);
-assert.deepEqual(names(plan(["webui", "--browser"], windows)), ["ui-dom", "ui-browser"]);
+assert.deepEqual(names(plan(["webui"], windows)), [...units, "ui-dom"]);
+assert.deepEqual(names(plan(["webui", "--browser"], windows)), [...units, "ui-dom", "ui-browser"]);
 
 // Cargo reports success when a filter matches nothing, so that must be an error here.
 assert.match(plan(["rsk-pki::lib"], windows).error, /no tests/);
@@ -46,3 +48,18 @@ assert.match(entry, /^cargo test --locked -p rsk-lab -- .*--skip wired::/);
 assert.doesNotMatch(entry, /--skip lib::/);
 
 console.log("PASS: check selection by block, no untested module");
+
+// The WebUI and the deployment scripts are blocks too: each file has its own test.
+const files = (dir, ext) => fs.existsSync(path.join(root, dir))
+    ? fs.readdirSync(path.join(root, dir)).filter(name => name.endsWith(ext)).map(name => name.slice(0, -ext.length)) : [];
+for (const [sources, ext, tests, suffix] of [["webui/js", ".js", "tests/webui", ".test.js"], ["scripts/lib", ".sh", "tests/shell", ".test.sh"]]) {
+    const blocks = files(sources, ext);
+    assert.ok(blocks.length, sources + " has no blocks");
+    assert.deepEqual(blocks.filter(name => !files(tests, suffix).includes(name)), [], "blocks without a test in " + tests);
+}
+assert.deepEqual(names(plan(["webui::policy"], windows)), ["webui::policy"]);
+assert.match(plan(["webui::nothing"], windows).error, /Unknown block/);
+assert.deepEqual(plan(["shell::health"], windows).checks.map(c => [c[0], c[3]]), [["shell::health", "needs Linux"]]);
+assert.equal(plan(["shell::health"], {linux:true, hasLinuxTarget:true}).checks[0][3], "");
+assert.match(plan(["shell::nothing"], {linux:true, hasLinuxTarget:true}).error, /Unknown block/);
+console.log("PASS: every WebUI and script block is tested");

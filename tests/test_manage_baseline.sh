@@ -14,6 +14,7 @@ sed -e "s|^BASE=.*|BASE=$tmp/base|" \
     -e "s|^DATA=.*|DATA=$tmp/data|" \
     -e 's|^ \[\[ \$EUID == 0 \]\].*$| : # fixture only|' \
     -e "s|/run/lock/radiusserverkit-deploy.lock|$tmp/test.lock|" "$src" > "$tmp/manage.sh"
+cp -r "$(dirname "$src")/lib" "$tmp/lib"
 cat > "$tmp/mock/systemctl" <<'MOCK'
 #!/usr/bin/env bash
 [[ "$1" == is-active ]] || exit 99

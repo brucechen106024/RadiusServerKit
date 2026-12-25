@@ -39,7 +39,7 @@ fn authenticated(h: &HeaderMap, app: &App) -> bool {
 fn err(code: StatusCode, msg: &str) -> Response {
     (code, Json(json!({"error":msg}))).into_response()
 }
-/// The WebUI goes by `code` (webui/app.js); the wording is free to change.
+/// The WebUI goes by `code` (webui/js/policy.js); the wording is free to change.
 fn target_changed() -> Response {
     let body = json!({"code":"target_changed","error":"Target changed; refresh and review it"});
     (StatusCode::CONFLICT, Json(body)).into_response()

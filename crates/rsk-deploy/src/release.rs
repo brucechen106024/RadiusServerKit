@@ -1,7 +1,7 @@
 //! Assembling the release archive from verified artifacts.
 use crate::{
     archive::{copy_checked, pack, Scratch},
-    manifest::{supported_arch, verify_inputs},
+    manifest::{release_files, supported_arch, verify_inputs},
 };
 use anyhow::{Context, Result};
 use rsk_ssh::Ssh;
@@ -43,11 +43,13 @@ fn assemble(
             .context("Missing artifact hash")?;
         copy_checked(&binaries.join(name), &root.join("bin").join(name), hash)?;
     }
-    for name in ["VERSION", "scripts/install.sh", "scripts/manage.sh"] {
-        let hash = manifest["source_files"][name]
-            .as_str()
-            .context("Missing release hash")?;
-        copy_checked(&project.join(name), &root.join(name), hash)?;
+    let source: std::collections::BTreeMap<String, String> =
+        serde_json::from_value(manifest["source_files"].clone())
+            .context("Invalid source manifest")?;
+    for (name, hash) in release_files(&source)? {
+        let target = root.join(name);
+        fs::create_dir_all(target.parent().context("Invalid release path")?)?;
+        copy_checked(&project.join(name), &target, hash)?;
     }
     let lock_hash = manifest["sha256"]["Cargo.lock"]
         .as_str()
@@ -82,6 +84,7 @@ mod tests {
             "bin/rsk-helper",
             "scripts/install.sh",
             "scripts/manage.sh",
+            "scripts/lib/part.sh",
             "VERSION",
             "Cargo.lock",
             "manifest.json",

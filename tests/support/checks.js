@@ -28,6 +28,15 @@ function crateCheck(block) {
     return {check:[block, "cargo", args, ""]};
 }
 
+/** `webui::name` or `shell::name`: one file of webui/js or scripts/lib. */
+function fileCheck(block, linux) {
+    const [kind, name] = block.split("::");
+    const test = "tests/" + kind + "/" + name + ".test." + (kind === "webui" ? "js" : "sh");
+    if (!/^\w+$/.test(name) || !fs.existsSync(path.join(root, test))) return {error:"Unknown block: " + block};
+    if (kind === "webui") return {check:[block, process.execPath, [test], ""]};
+    return {check:[block, "bash", ["tests/shell/run.sh", name], linux ? "" : "needs Linux"]};
+}
+
 /** {checks:[[name, command, args, why it does not run]]} or {error}. */
 function plan(argv, {linux, hasLinuxTarget}) {
     const unknown = argv.filter(arg => arg.startsWith("-") && arg !== "--browser");
@@ -35,7 +44,9 @@ function plan(argv, {linux, hasLinuxTarget}) {
     const browser = argv.includes("--browser");
     const blocks = argv.filter(arg => !arg.startsWith("-"));
     const node = process.execPath;
+    const units = fs.readdirSync(path.join(root, "tests/webui")).filter(name => name.endsWith(".test.js"));
     const webui = [
+        ...units.map(name => ["webui::" + name.slice(0, -8), node, ["tests/webui/" + name], ""]),
         ["ui-dom", node, ["tests/test_ui_dom.js"], ""],
         ["ui-browser", node, ["tests/test_ui_browser.js"], browser ? "" : "pass --browser"],
     ];
@@ -43,7 +54,7 @@ function plan(argv, {linux, hasLinuxTarget}) {
         const checks = [];
         for (const block of blocks) {
             if (block === "webui") { checks.push(...webui); continue; }
-            const {check, error} = crateCheck(block);
+            const {check, error} = /^(webui|shell)::/.test(block) ? fileCheck(block, linux) : crateCheck(block);
             if (error) return {error};
             checks.push(check);
         }
@@ -57,6 +68,7 @@ function plan(argv, {linux, hasLinuxTarget}) {
             linux ? "covered by rust" : hasLinuxTarget ? "" : "rustup target add " + linuxTarget],
         ["runner", node, ["tests/test_run_blocks.js"], ""],
         ...webui,
+        ["shell", "bash", ["tests/shell/run.sh"], needsLinux],
         ["manage-baseline", "bash", ["tests/test_manage_baseline.sh"], needsLinux],
         ["helper-build", "cargo", ["build", "--locked", "-p", "rsk-helper", "--target-dir", "target"], needsLinux],
         ["pki", "bash", ["tests/test_pki.sh", "target/debug/rsk-helper"], needsLinux],

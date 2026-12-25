@@ -24,7 +24,7 @@ Base: prior ChatGPT ReviewFix candidate archive SHA256 `79cfafc3048958fa50a81933
     verified Ubuntu profile + fixed operation
 ```
 
-- webui/index.html: common shell with inert role templates; styles.css: shared responsive layout; app.js: role-specific initialization and API adapter.
+- webui/index.html: common shell with inert role templates; styles.css: shared responsive layout; js/*.js: role-specific initialization and API adapter.
 - crates/rsk-core/src/ui.rs: embeds all three assets at compile time; JSON config is serialized and escapes HTML tag delimiters. Server config contains only mode and version; no controller token, profiles, or operation metadata. No external JS/CSS/CDN, no frontend build step.
 - Operation::ALL supplies actions, role, privileged flag and confirmation policy from Rust. The browser does not determine authority. Existing backend still validates action, confirmation, token, origin, host, target snapshot and busy job.
 - Windows retains check/status/build-linux/deploy/update/lab-preflight/lab-setup/direct/wired/keep/wireless/test/report/rollback/repair/lab-clean/uninstall/reset via the original run_operation. Wireless/reset remain blocked where the existing implementation says so.

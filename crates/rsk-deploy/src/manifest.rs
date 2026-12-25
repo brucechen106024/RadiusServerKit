@@ -11,8 +11,7 @@ pub(crate) const BUILD_INPUTS: &[&str] = &[
     "crates",
     "apps",
     "webui",
-    "scripts/install.sh",
-    "scripts/manage.sh",
+    "scripts",
 ];
 fn collect_files(root: &Path, relative: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
     let path = root.join(relative);
@@ -48,6 +47,30 @@ pub(crate) fn supported_arch(arch: &str) -> Result<()> {
     }
     Ok(())
 }
+/// The files a release carries besides the binaries: VERSION and every script, with their hashes.
+/// The names decide where files are written, so anything leaving `scripts/` is refused.
+pub(crate) fn release_files(source: &BTreeMap<String, String>) -> Result<Vec<(&str, &str)>> {
+    for name in ["VERSION", "scripts/install.sh", "scripts/manage.sh"] {
+        if !source.contains_key(name) {
+            bail!("Release input missing from manifest: {name}");
+        }
+    }
+    let mut files = Vec::new();
+    for (name, hash) in source {
+        if name != "VERSION" && !name.starts_with("scripts/") {
+            continue;
+        }
+        if name
+            .split('/')
+            .any(|part| matches!(part, "" | "." | "..") || part.contains('\\'))
+        {
+            bail!("Unsupported release input: {name}");
+        }
+        files.push((name.as_str(), hash.as_str()));
+    }
+    Ok(files)
+}
+
 // A source checkout must match every captured build input. A product-only ZIP
 // has no source tree, so verify its binary/lock/script set against the same manifest.
 pub(crate) fn verify_inputs(
@@ -88,9 +111,8 @@ pub(crate) fn verify_inputs(
             bail!("Artifact Cargo.lock differs from source manifest");
         }
     }
-    for name in ["VERSION", "scripts/install.sh", "scripts/manage.sh"] {
-        let hash = sha256_file(&project.join(name))?;
-        if source.get(name) != Some(&hash) {
+    for (name, expected) in release_files(&source)? {
+        if sha256_file(&project.join(name))? != expected {
             bail!("Release input changed: {name}");
         }
     }
@@ -125,6 +147,7 @@ pub(crate) mod tests {
             "webui/test.html",
             "scripts/install.sh",
             "scripts/manage.sh",
+            "scripts/lib/part.sh",
         ] {
             let path = root.join(name);
             fs::create_dir_all(path.parent().unwrap())?;
@@ -150,6 +173,36 @@ pub(crate) mod tests {
             }))?,
         )?;
         Ok(output)
+    }
+
+    #[test]
+    fn a_release_carries_version_and_every_script_and_nothing_outside() {
+        let source = |names: &[&str]| -> BTreeMap<String, String> {
+            names.iter().map(|n| (n.to_string(), "h".into())).collect()
+        };
+        let base = ["VERSION", "scripts/install.sh", "scripts/manage.sh"];
+        let mut all = base.to_vec();
+        all.extend(["scripts/lib/health.sh", "crates/a.rs"]);
+        let names: Vec<_> = release_files(&source(&all))
+            .unwrap()
+            .into_iter()
+            .map(|(name, _)| name.to_string())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "VERSION",
+                "scripts/install.sh",
+                "scripts/lib/health.sh",
+                "scripts/manage.sh"
+            ]
+        );
+        assert!(release_files(&source(&base[..2])).is_err());
+        for outside in ["scripts/../x", "scripts//etc/x", "scripts/./x"] {
+            let mut bad = base.to_vec();
+            bad.push(outside);
+            assert!(release_files(&source(&bad)).is_err(), "{outside}");
+        }
     }
 
     #[test]
@@ -181,6 +234,9 @@ pub(crate) mod tests {
         fs::write(tmp.0.join("scripts/manage.sh"), "changed")?;
         assert!(verify_inputs(&tmp.0, &output, "x86_64").is_err());
         fs::write(tmp.0.join("scripts/manage.sh"), "scripts/manage.sh")?;
+        fs::write(tmp.0.join("scripts/lib/part.sh"), "changed")?;
+        assert!(verify_inputs(&tmp.0, &output, "x86_64").is_err());
+        fs::write(tmp.0.join("scripts/lib/part.sh"), "scripts/lib/part.sh")?;
         fs::write(output.join("rsk-helper"), "changed")?;
         assert!(verify_inputs(&tmp.0, &output, "x86_64").is_err());
         Ok(())
