@@ -492,6 +492,24 @@ mod failure_tests {
         assert!(system_openssh(None, "ssh").is_err());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn every_tool_comes_from_system32_or_not_at_all() {
+        let root = std::env::temp_dir().join(format!("rsk-tools-{}", std::process::id()));
+        let dir = root.join("System32").join("OpenSSH");
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["ssh", "sftp", "ssh-keygen", "ssh-keyscan"] {
+            assert!(system_openssh(Some(root.clone().into()), name).is_err());
+            let exe = dir.join(format!("{name}.exe"));
+            fs::write(&exe, b"").unwrap();
+            assert_eq!(
+                system_openssh(Some(root.clone().into()), name).unwrap(),
+                exe
+            );
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn unreachable_host_is_not_reported_as_a_pin_mismatch() {
         let dir = std::env::temp_dir().join(format!("rsk-probe-{}", std::process::id()));
