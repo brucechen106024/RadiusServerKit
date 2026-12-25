@@ -13,3 +13,10 @@ refused=0
 if [[ ! -r "$DATA/reports" ]]; then ( expect_status 2 show_reports; says "cannot read" ) || refused=1; fi
 chmod 700 "$DATA/reports"
 [[ $refused == 0 ]] || exit 1
+# A machine without the directory is not installed properly: that is not an empty list.
+rm -rf "$DATA/reports"
+expect_status 2 show_reports; says "missing"
+# Nor may the directory be swapped for a link to somewhere else.
+mkdir "$TMP/elsewhere"; echo '{"b":2}' > "$TMP/elsewhere/a.json"; ln -s "$TMP/elsewhere" "$DATA/reports"
+expect_status 2 show_reports; says "missing"
+! grep -q '"b"' "$TMP/out" || fail "a linked directory was read"
