@@ -119,3 +119,7 @@ Do not represent project as fully complete until all claimed capabilities pass r
 
 ## 2026-12-25 遠端指令逾時與監聽提示（`534a7da`，測試 VM）
 - Rust 149 項、shell 區塊、管理腳本分派、PKI 通過；建置、部署、`status`、直接與有線認證通過。
+
+## 2026-12-25 逾時複查後的修正（`066c069`，測試 VM）
+- 主機指紋檢查加上逾時；私鑰權限保護逾時會移除私鑰；遠端建置由建置機端限時。
+- Windows 154 項、VM 152 項 Rust 測試、shell 區塊、管理腳本分派、PKI 通過；建置、部署、`status`、直接與有線認證通過。
