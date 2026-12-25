@@ -109,3 +109,11 @@ Do not represent project as fully complete until all claimed capabilities pass r
 - Deployed twice, `repair`, `rollback` twice, each `status` `Health: PASS`; `test` (direct and wired labs) exit 0; no namespace left; installed binaries and `scripts/lib` match the build; no `.unverified` mark.
 - Local WebUI `status` done; server page shows four active services; HTTPS ingress answers 401 without a login.
 - Not run: the exposed-listener refusal on the real VM (mocked tests only), `uninstall`, a first install on a fresh machine, web login with the admin password.
+
+## 2026-12-25 流程測試改造後的部署（`cb647f2`，測試 VM）
+- Windows：`node tests/run.js --browser` 的 Windows 項目通過（瀏覽器檢查需指定 Playwright 與瀏覽器路徑）。
+- VM：Rust 145 項、shell 區塊、管理腳本分派、PKI 撤銷通過。
+- 部署、`status`（`Health: PASS`）、直接認證 5 案例、有線認證 12 案例通過。
+- `uninstall` 後重新部署、RADIUS 暴露時停用、管理密碼登入網頁通過（見流程測試計畫）。
+- 本地與 VM 網頁可用。全新機器首次安裝未驗證。
+
