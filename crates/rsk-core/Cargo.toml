@@ -2,6 +2,9 @@
 name = "rsk-core"
 version.workspace = true
 edition.workspace = true
+[features]
+# Fixtures for the other crates' tests; never enabled in a product build.
+test-support = []
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true

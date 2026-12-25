@@ -60,6 +60,7 @@ pub(crate) fn matching_keys(candidates: &str, target: &Target) -> Result<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rsk_core::testing::TempDir;
     use std::{fs, path::Path};
 
     /// Throwaway key: (scanned-style line, fingerprint).
@@ -90,15 +91,14 @@ mod tests {
     }
     #[test]
     fn host_key_pinning() {
-        let dir = std::env::temp_dir().join(format!("rsk-pin-{}", rsk_core::random_hex(8)));
-        fs::create_dir(&dir).unwrap();
-        let (good, good_fp) = key(&dir, "a");
-        let (other, other_fp) = key(&dir, "b");
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path();
+        let (good, good_fp) = key(dir, "a");
+        let (other, other_fp) = key(dir, "b");
         let target = |fingerprint: &str| Target {
             host: "h".into(),
-            username: "u".into(),
-            port: 22,
             fingerprint: fingerprint.into(),
+            ..rsk_core::testing::target()
         };
         // Expected pin; with several offered keys only the matching one is kept.
         assert_eq!(matching_keys(&good, &target(&good_fp)).unwrap(), good);
@@ -116,6 +116,5 @@ mod tests {
         assert!(!pinned(&known, &good_fp).unwrap());
         fs::write(&known, format!("{good}{other}")).unwrap();
         assert!(!pinned(&known, &good_fp).unwrap());
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

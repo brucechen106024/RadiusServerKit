@@ -34,19 +34,21 @@ fn system_openssh(root: Option<std::ffi::OsString>, name: &str) -> Result<PathBu
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    use rsk_core::testing::TempDir;
     use std::fs;
 
     #[test]
     fn missing_system_openssh_is_an_error() {
-        let empty = std::env::temp_dir().join(format!("rsk-noopenssh-{}", std::process::id()));
-        let error = system_openssh(Some(empty.into()), "ssh").unwrap_err();
+        let empty = TempDir::new().unwrap();
+        let error = system_openssh(Some(empty.path().into()), "ssh").unwrap_err();
         assert!(error.to_string().contains("OpenSSH Client"), "{error}");
         assert!(system_openssh(None, "ssh").is_err());
     }
 
     #[test]
     fn every_tool_comes_from_system32_or_not_at_all() {
-        let root = std::env::temp_dir().join(format!("rsk-tools-{}", std::process::id()));
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().to_path_buf();
         let dir = root.join("System32").join("OpenSSH");
         fs::create_dir_all(&dir).unwrap();
         for name in ["ssh", "sftp", "ssh-keygen", "ssh-keyscan"] {
@@ -58,6 +60,5 @@ mod tests {
                 exe
             );
         }
-        let _ = fs::remove_dir_all(&root);
     }
 }

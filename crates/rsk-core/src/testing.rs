@@ -1,0 +1,59 @@
+//! Fixtures shared by the crates' tests. Built only with the `test-support` feature.
+
+use crate::{random_hex, Target};
+use anyhow::Result;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// A valid profile on a documentation address: nothing answers it.
+pub fn target() -> Target {
+    Target {
+        host: "192.0.2.1".into(),
+        username: "nobody".into(),
+        port: 22,
+        fingerprint: format!("SHA256:{}", "A".repeat(43)),
+    }
+}
+
+/// A new directory under the system temporary directory, removed on drop.
+pub struct TempDir(PathBuf);
+impl TempDir {
+    pub fn new() -> Result<Self> {
+        let path = std::env::temp_dir().join(format!("rsk-test-{}", random_hex(8)));
+        fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_temporary_directory_is_removed_when_it_goes_out_of_scope() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().to_path_buf();
+        std::fs::write(path.join("file"), b"x").unwrap();
+        drop(dir);
+        assert!(!path.exists());
+    }
+    #[test]
+    fn the_fixture_target_is_valid_and_unroutable() {
+        let target = target();
+        target.validate().unwrap();
+        assert!(
+            target.host.starts_with("192.0.2."),
+            "documentation range only"
+        );
+    }
+}

@@ -8,6 +8,8 @@ mod process;
 mod report;
 mod sudo;
 mod target;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 pub mod ui;
 pub use command::{capture, capture_input, Outcome};
 pub use files::{path_str, set_mode, sha256_file};

@@ -135,24 +135,24 @@ impl Ssh {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rsk_core::Target;
+    use rsk_core::{
+        testing::{target, TempDir},
+        Target,
+    };
 
     #[test]
     fn unreachable_host_is_not_reported_as_a_pin_mismatch() {
-        let dir = std::env::temp_dir().join(format!("rsk-probe-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new().unwrap();
         // Nothing listens on port 1.
         let ssh = Ssh {
             target: Target {
                 host: "127.0.0.1".into(),
                 port: 1,
-                username: "nobody".into(),
-                fingerprint: format!("SHA256:{}", "A".repeat(43)),
+                ..target()
             },
-            dir: dir.clone(),
+            dir: dir.path().to_path_buf(),
         };
         let result = ssh.probe_host_key();
-        let _ = fs::remove_dir_all(&dir);
         let error = result.expect_err("no host key was read").to_string();
         assert!(error.contains("Could not read the SSH host key"), "{error}");
     }

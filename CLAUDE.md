@@ -13,3 +13,4 @@ For CBM, use `trace_path` for callers/call paths, `search_code` to locate symbol
 - 不引入 Node.js 或 Python 作為產品執行環境（僅限開發測試使用）。
 - 程式與測試要模組化：新功能接在既有模組上，新測試用共用的測試支援，不從頭另寫一套。
 - 守住當次計畫：與它無關的缺陷記下來回報，經同意才修。
+- 以 TDD 驗證：先寫失敗的測試；每個區塊能單獨自動測試。做法見 `docs/EXTENDING.md`。

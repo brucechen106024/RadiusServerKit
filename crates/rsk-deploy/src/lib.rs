@@ -49,17 +49,11 @@ pub fn run_operation(
 #[cfg(test)]
 mod auth_tests {
     use super::*;
-    use rsk_core::SudoPassword;
+    use rsk_core::{testing::target, SudoPassword};
 
     fn attempt(op: Operation, confirm: bool) -> String {
-        let target = Target {
-            host: "192.0.2.1".into(),
-            username: "nobody".into(),
-            port: 22,
-            fingerprint: format!("SHA256:{}", "A".repeat(43)),
-        };
         let auth = SudoAuth::Password(SudoPassword::new(b"synthetic".to_vec()).unwrap());
-        run_operation(target, op, Path::new("."), confirm, auth)
+        run_operation(target(), op, Path::new("."), confirm, auth)
             .unwrap_err()
             .to_string()
     }
