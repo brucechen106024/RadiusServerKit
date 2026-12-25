@@ -95,3 +95,10 @@ Do not represent project as fully complete until all claimed capabilities pass r
 - `deploy` completed; `status` gives `Health: PASS`; direct 5 of 5, wired 12 of 12; no namespace left.
 - Installed `rsk-helper` `fbed4d4a…e225` and `rsk-server` `ac603b47…be35` match the built artifacts; `current` `0.2.0-alpha.1-20261225080701-33935`, `previous` `0.2.0-alpha.1-20261225074639-26558`; no `.unverified` mark.
 - Not run: the failed-cleanup path of a lab on real namespaces, the refusal of an incomplete PKI on the VM, the WebUIs against this build.
+
+## WebUI and deployment scripts split into blocks (2026-12-25, `147c1d2`)
+- Tests written first and seen to fail; then `webui/app.js` became `webui/js/`, and `install.sh`, `manage.sh` moved their work into `scripts/lib/`. A deliberate break in each new file made its test fail.
+- Ubuntu 24.04 VM: 91 Rust tests, 10 shell block tests, `test_manage_baseline.sh` and `test_pki.sh` PASS. On Windows `node tests/run.js --browser` PASS.
+- On the VM: deployed twice, `repair`, `rollback` twice (there and back), each `status` `Health: PASS`; direct 5 of 5, wired 12 of 12; no namespace left; installed binaries match the build; no `.unverified` mark.
+- WebUIs on this build: local `status` action done with `Health: PASS`; server page shows four active services and downloads a report; HTTPS ingress answers 401 without a login.
+- Not run: `uninstall`, a first install on a fresh machine, the web login with the admin password, deployment actions from the local WebUI.
