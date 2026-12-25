@@ -11,7 +11,7 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 ## Results at 9b4972f
 | Gate | Result | Evidence |
 |---|---|---|
-| R1 Windows | PARTIAL | `cargo fmt --check`, 18 tests, `cargo check -p radiusstudio`, release build. GUI, WebUI, pin mismatch and key ACL were last checked at `81aedb2` or earlier and not repeated |
+| R1 Windows | PASS, limits below | `cargo fmt --check`, 18 tests, `cargo check -p radiusstudio`, release build. Owner ran `status` in the local WebUI and in Studio: four services active. A wrong fingerprint is rejected and no host key is saved (run with a temporary profile directory). The private key ACL grants only the current user |
 | R2 Ubuntu 24.04 build | PASS | `build_release.bat --all` with `--locked`; 16 tests on the VM; installed binaries and scripts match the hashes below |
 | R3 deploy | PASS, limits below | deployed with the test helper and, by the owner, with `deploy.bat --confirm --interactive`; rollback, repair and failed-install recovery checked (see below); listeners loopback only |
 | R4 RADIUS / EAPOL / data plane | PASS, limits below | direct 5 of 5 and wired 12 of 12, each twice; interfaces, routes, ruleset and namespaces unchanged |
@@ -32,7 +32,7 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 - Reboot: the VM booted at 04:20 on 2026-12-25, after that deploy. All four units were active and enabled, listeners loopback only, and HTTPS answered 401 without a login. Labs were not rerun after the reboot.
 - Tunnel login: after the reboot the owner opened the remote WebUI through the SSH tunnel and logged in. It showed version 0.2.0-alpha.1, four services active, the lab tools available and the run history. Whether the certificate fingerprint was compared was not reported; the certificate is not installed as trusted.
 - The run history has no time column and is not in time order.
-- Product-path labs, the local WebUI and Studio were not run at this candidate.
+- Local WebUI and Studio: only `status` was run. Product-path labs were not run at this candidate.
 - Initial admin password: not reset; the initial password file is still present.
 - Stored lab sudo password used by the local test helper: not removed (owner instruction).
 - Lab: one client, a namespace ICMP gate, not a switch port, bridge or VLAN. Direct EAP-TLS is positive only. `packet_evidence` checks that EAPOL, Access-Accept, Access-Reject and ICMP request and reply are present, not their order or attribution.
