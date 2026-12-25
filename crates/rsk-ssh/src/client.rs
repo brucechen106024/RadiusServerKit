@@ -252,4 +252,25 @@ mod tests {
             .iter()
             .any(|a| a == "PreferredAuthentications=publickey"));
     }
+    #[test]
+    fn only_this_profiles_configuration_and_pins_are_used() {
+        let dir = TempDir::new().unwrap();
+        let mut ssh = ssh(&dir, "192.0.2.1");
+        let (line, fingerprint) = crate::hostkey::tests::key(dir.path(), "id_ed25519");
+        fs::write(ssh.known(), &line).unwrap();
+        ssh.target.fingerprint = fingerprint;
+        let args = arguments(&ssh, false, true);
+        let known = ssh.known().to_string_lossy().replace('\\', "/");
+        for expected in [
+            format!("UserKnownHostsFile=\"{known}\""),
+            format!("GlobalKnownHostsFile=\"{known}\""),
+            "UpdateHostKeys=no".into(),
+            "PreferredAuthentications=publickey".into(),
+        ] {
+            assert!(args.contains(&expected), "{expected}: {args:?}");
+        }
+        // Personal and system ssh_config are replaced by an empty file.
+        let config = args.iter().position(|a| a == "-F").expect("-F") + 1;
+        assert_eq!(fs::read(&args[config]).unwrap(), b"");
+    }
 }

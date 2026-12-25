@@ -153,4 +153,29 @@ mod tests {
             reviewed
         );
     }
+    #[test]
+    fn a_malformed_pin_user_or_port_is_refused() {
+        let good = target("192.0.2.1", 'A');
+        let pins = [
+            format!("SHA256:{}", "A".repeat(42)),
+            format!("SHA256:{}", "A".repeat(44)),
+            format!("SHA256:{}=", "A".repeat(42)),
+            format!("MD5:{}", "A".repeat(43)),
+        ];
+        for fingerprint in pins {
+            let bad = Target {
+                fingerprint: fingerprint.clone(),
+                ..good.clone()
+            };
+            assert!(bad.validate().is_err(), "{fingerprint}");
+        }
+        for username in ["", "-l", "1abc", "a b", "a;id"] {
+            let bad = Target {
+                username: username.into(),
+                ..good.clone()
+            };
+            assert!(bad.validate().is_err(), "{username}");
+        }
+        assert!(Target { port: 0, ..good }.validate().is_err());
+    }
 }

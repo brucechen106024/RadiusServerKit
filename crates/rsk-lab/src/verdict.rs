@@ -56,4 +56,9 @@ mod tests {
         assert!(!stayed_denied(false, false));
         assert!(!stayed_denied(true, true));
     }
+    #[test]
+    fn another_tls_alert_is_not_an_unknown_ca() {
+        let other = "(11) eap_tls: ERROR: (TLS) TLS - Alert write:fatal:bad certificate";
+        assert!(!certificate_rejected(FAILURE, other));
+    }
 }

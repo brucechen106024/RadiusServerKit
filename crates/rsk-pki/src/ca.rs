@@ -226,18 +226,19 @@ mod tests {
     fn bad_requests_are_refused_before_anything_is_written() {
         let dir = TempDir::new().unwrap();
         let csr = dir.path().join("x.csr");
-        for (identity, role, dns) in [
-            ("a/b", "client", None),
-            ("ok", "admin", None),
-            ("ok", "server", None),
-            ("ok", "server", Some("bad name")),
+        // The reason matters: a later openssl failure would also be an error.
+        let refusal = |result: Result<PathBuf>| result.unwrap_err().to_string();
+        for (identity, role, dns, reason) in [
+            ("a/b", "client", None, "Invalid identity or role"),
+            ("ok", "admin", None, "Invalid identity or role"),
+            ("ok", "server", None, "Server DNS name required"),
+            ("ok", "server", Some("bad name"), "Server DNS name required"),
         ] {
-            assert!(
-                sign_csr(dir.path(), identity, &csr, role, dns).is_err(),
-                "{identity} {role}"
-            );
+            let got = refusal(sign_csr(dir.path(), identity, &csr, role, dns));
+            assert_eq!(got, reason, "{identity} {role}");
         }
-        assert!(revoke(dir.path(), "../x").is_err());
+        let got = revoke(dir.path(), "../x").unwrap_err().to_string();
+        assert_eq!(got, "Invalid identity");
         assert!(
             init_ca(dir.path(), "Test-CA").is_err(),
             "existing workspace"

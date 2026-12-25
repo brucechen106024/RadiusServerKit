@@ -126,4 +126,20 @@ mod tests {
             "old manifest must not survive"
         );
     }
+    #[test]
+    fn one_failed_artifact_leaves_no_manifest() {
+        let dir = TempDir::new().unwrap();
+        let (downloaded, output) = (dir.path().join("in"), dir.path().join("out"));
+        fs::create_dir(&downloaded).unwrap();
+        for name in ["rsk-helper", "rsk-server"] {
+            fs::write(downloaded.join(name), name).unwrap();
+        }
+        let good = sha256_file(&downloaded.join("rsk-helper")).unwrap();
+        // The first copy succeeds, the second one fails.
+        let hashes = BTreeMap::from([("rsk-helper", good), ("rsk-server", "0".repeat(64))]);
+        let manifest = serde_json::json!({"version":"x"});
+        assert!(publish(&output, &downloaded, &hashes, &manifest).is_err());
+        assert!(output.join("rsk-helper").is_file());
+        assert!(!output.join("manifest.json").exists());
+    }
 }

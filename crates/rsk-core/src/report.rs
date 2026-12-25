@@ -44,4 +44,20 @@ mod tests {
     fn blocked_is_not_pass() {
         assert_eq!(aggregate(&[]), Status::Blocked);
     }
+    #[test]
+    fn one_case_that_did_not_pass_decides_the_report() {
+        let case = |status| Case {
+            name: "c".into(),
+            status,
+            detail: String::new(),
+        };
+        assert_eq!(aggregate(&[case(Status::Pass)]), Status::Pass);
+        for (other, expected) in [
+            (Status::Fail, Status::Fail),
+            (Status::Blocked, Status::Blocked),
+            (Status::Skipped, Status::Blocked),
+        ] {
+            assert_eq!(aggregate(&[case(Status::Pass), case(other)]), expected);
+        }
+    }
 }

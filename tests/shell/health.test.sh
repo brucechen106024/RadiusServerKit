@@ -15,8 +15,13 @@ expect_status 1 restart_checked; says "not listening on 1812"
 
 forget; listen 127.0.0.1:1812 0.0.0.0:1813
 expect_status 0 radius_exposed
-expect_status 2 restart_checked; says "non-loopback"; says "then run repair"
+expect_status 2 restart_checked; says "non-loopback"; says "then run repair"; says "0.0.0.0:1813"; says "stopped and disabled"
 called "systemctl disable --now rsk-radius" || fail "exposed RADIUS left running"
+
+# Saying RADIUS was stopped when it was not would leave it exposed and unnoticed.
+systemctl(){ [[ "$1" != disable ]]; }
+expect_status 2 restart_checked; says "could NOT stop"
+! grep -q "stopped and disabled" "$TMP/out" || fail "claims RADIUS was stopped"
 
 # Status: every service, the version, and whether the release passed its checks.
 mkdir -p "$BASE/current"; echo test-version > "$BASE/current/VERSION"

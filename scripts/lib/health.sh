@@ -7,11 +7,19 @@ wait_radius(){
  radius_listening || { echo "FAIL: RADIUS is not listening on 1812" >&2; return 1; }
 }
 radius_exposed(){ listeners | grep -E ':(1812|1813)$' | grep -Ev '^(127[.]0[.]0[.]1|\[::1\]|::1):' >/dev/null; }
-# Stops RADIUS and says what to do next ($1).
+# Stops RADIUS, shows what was exposed and says what to do next ($1).
+# Returns 1 when RADIUS could not be stopped: callers run this where `set -e` may be off.
 refuse_radius(){
- systemctl disable --now rsk-radius
- echo "FAIL: unexpected non-loopback RADIUS listener; stopped and disabled managed RADIUS" >&2
+ local exposed stopped=0
+ exposed="$(listeners | grep -E ':(1812|1813)$' | grep -Ev '^(127[.]0[.]0[.]1|\[::1\]|::1):' | tr '\n' ' ')"
+ systemctl disable --now rsk-radius || stopped=1
+ if [[ $stopped == 0 ]]; then
+  echo "FAIL: unexpected non-loopback RADIUS listener ${exposed}; stopped and disabled managed RADIUS" >&2
+ else
+  echo "FAIL: unexpected non-loopback RADIUS listener ${exposed}; could NOT stop managed RADIUS: stop rsk-radius by hand" >&2
+ fi
  echo "Set each ipv6addr listener under $CONF/raddb to ::1, then $1." >&2
+ return "$stopped"
 }
 # A successful restart says nothing about RADIUS itself.
 # Returns 1 when the services are not healthy and 2 when RADIUS is reachable beyond loopback.
@@ -20,7 +28,7 @@ restart_checked(){
  systemctl restart "${UNITS[@]}" || return 1
  for unit in "${UNITS[@]}"; do systemctl is-active "$unit" >/dev/null || return 1; done
  wait_radius || return 1
- if radius_exposed; then refuse_radius "run repair"; return 2; fi
+ if radius_exposed; then refuse_radius "run repair" || true; return 2; fi
  systemctl enable "${UNITS[@]}"
 }
 show_status(){

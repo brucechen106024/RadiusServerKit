@@ -1,6 +1,6 @@
 // Which checks tests/run.js runs for the given arguments.
 const assert = require("node:assert/strict");
-const {plan} = require("./support/checks");
+const {plan, exitCode} = require("./support/checks");
 
 const windows = {linux:false, hasLinuxTarget:true};
 const names = result => result.checks.filter(check => !check[3]).map(check => check[0]);
@@ -63,3 +63,35 @@ assert.deepEqual(plan(["shell::health"], windows).checks.map(c => [c[0], c[3]]),
 assert.equal(plan(["shell::health"], {linux:true, hasLinuxTarget:true}).checks[0][3], "");
 assert.match(plan(["shell::nothing"], {linux:true, hasLinuxTarget:true}).error, /Unknown block/);
 console.log("PASS: every WebUI and script block is tested");
+
+// A requested block that did not run is not a success; a full run may skip the other platform.
+const skipped = [["shell::health", "NOT_RUN", "needs Linux"]];
+assert.equal(exitCode(skipped, true), 2);
+assert.equal(exitCode(skipped, false), 0);
+assert.equal(exitCode([["x", "FAIL", ""], ...skipped], true), 1);
+assert.equal(exitCode([["x", "PASS", ""]], true), 0);
+assert.equal(plan(["rsk-pki"], windows).explicit, true);
+assert.equal(plan([], windows).explicit, false);
+// Cargo would run nothing on Linux and report success.
+assert.match(plan(["rsk-ssh::openssh"], {linux:true, hasLinuxTarget:true}).checks[0][3], /Windows/);
+assert.equal(plan(["rsk-ssh::openssh"], windows).checks[0][3], "");
+
+// An asynchronous test that never finishes must fail, and every one must use that wrapper.
+const {spawnSync} = require("node:child_process");
+const hung = spawnSync(process.execPath, ["-e",
+    'require(' + JSON.stringify(path.join(root, "tests/support/async")) + ').finish(() => new Promise(() => {}))']);
+assert.equal(hung.status, 1, String(hung.stderr));
+for (const file of ["tests/test_ui_dom.js", ...files("tests/webui", ".test.js").map(n => "tests/webui/" + n + ".test.js")]) {
+    const text = fs.readFileSync(path.join(root, file), "utf8");
+    assert.ok(!/^\(async /m.test(text), file + " must use support/async");
+}
+console.log("PASS: nothing reports success without running");
+
+// A crate that uses the shared test support must ask for it, or it only builds alongside others.
+for (const dir of ["crates", "apps"].flatMap(base => fs.readdirSync(path.join(root, base)).map(name => path.join(root, base, name)))) {
+    const src = path.join(dir, "src");
+    if (!fs.readdirSync(src).some(name => fs.readFileSync(path.join(src, name), "utf8").includes("rsk_core::testing"))) continue;
+    const dev = fs.readFileSync(path.join(dir, "Cargo.toml"), "utf8").split("[dev-dependencies]")[1] || "";
+    assert.match(dev, /rsk-core.*test-support/, path.basename(dir) + " uses rsk_core::testing without test-support");
+}
+console.log("PASS: every crate builds its tests alone");

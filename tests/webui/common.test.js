@@ -1,8 +1,9 @@
+const {finish} = require("../support/async");
 const assert = require("node:assert/strict");
 const {scripts} = require("../support/ui_fixtures");
 const {page, reply, tick} = require("../support/dom");
 
-(async () => {
+finish(async () => {
     let response = reply(200, {a:1});
     const ui = page(scripts("common"), {mode:"server", version:"9.9"}, async () => response);
     ui.run('showNotice("trouble")');
@@ -26,4 +27,4 @@ const {page, reply, tick} = require("../support/dom");
     await ui.id("copy").onclick();
     assert.equal(ui.id("copy").textContent, "Copy failed");
     console.log("PASS: webui common");
-})().catch(e => {console.error(e); process.exitCode = 1;});
+});

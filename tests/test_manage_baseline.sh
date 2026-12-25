@@ -53,4 +53,5 @@ fi
 if bash "$tmp/manage.sh" lab-wireless; then
   echo "unsupported wireless returned success" >&2; exit 1
 fi
+grep -qx 'lab-wireless' "$TEST_CALLS"
 echo 'PASS: mocked health, baseline suite, failure and wireless BLOCKED'

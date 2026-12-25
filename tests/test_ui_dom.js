@@ -1,9 +1,10 @@
 // Offline DOM/HTTP contract regression of the whole bundle. Node only; no actual SSH or browser.
+const {finish} = require("./support/async");
 const assert = require("node:assert/strict");
 const {scripts, build, deploy, controllerConfig:config, staleTarget} = require("./support/ui_fixtures");
 const {page, reply, tick} = require("./support/dom");
 const make = (cfg, fetch) => page(scripts(), cfg, fetch);
-(async()=>{
+finish(async () => {
     let job={state:"idle"},posts=[],stale=false,failStatus=false;
     const local=make(config,async(url,opts)=>{
         assert.equal(url,"/api/job");
@@ -69,4 +70,4 @@ const make = (cfg, fetch) => page(scripts(), cfg, fetch);
     assert.match(remote.id("notice").textContent,/Unable to load/);
     assert.deepEqual(calls,[["/api/status","GET"],["/api/reports","GET"],["/api/status","GET"],["/api/reports","GET"]]);
     console.log("PASS: shared UI modes, operation selection, target snapshot, consent/password reset, stale-target refusal, status failures, read-only API isolation and reports");
-})().catch(e=>{console.error(e);process.exitCode=1;});
+});

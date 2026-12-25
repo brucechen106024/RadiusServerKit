@@ -98,4 +98,15 @@ mod tests {
         assert!(data.get("profiles").is_none());
         assert!(data.get("operations").is_none());
     }
+    #[test]
+    fn each_profile_is_shown_under_its_own_role() {
+        let deploy = crate::testing::target();
+        let build = Target {
+            host: "192.0.2.99".into(),
+            ..deploy.clone()
+        };
+        let data = controller_config("t", Some(deploy.clone()), Some(build.clone()));
+        assert_eq!(data["profiles"]["deploy"], json!(deploy));
+        assert_eq!(data["profiles"]["build"], json!(build));
+    }
 }

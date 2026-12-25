@@ -1,8 +1,9 @@
+const {finish} = require("../support/async");
 const assert = require("node:assert/strict");
 const {scripts, controllerConfig:config} = require("../support/ui_fixtures");
 const {page, reply, tick} = require("../support/dom");
 
-(async () => {
+finish(async () => {
     const posts = [];
     const ui = page(scripts("common", "policy", "controller"), config, async (url, options) => {
         if (options.method !== "POST") return reply(200, {state:"idle"});
@@ -23,4 +24,4 @@ const {page, reply, tick} = require("../support/dom");
     assert.equal(ui.id("sudo").value, "");
     assert.equal(ui.id("confirm").checked, false);
     console.log("PASS: webui controller");
-})().catch(e => {console.error(e); process.exitCode = 1;});
+});

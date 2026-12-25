@@ -97,4 +97,19 @@ mod tests {
             "{text}"
         );
     }
+    #[test]
+    fn a_timed_out_child_does_not_go_on_working() {
+        let dir = crate::testing::TempDir::new().unwrap();
+        let mut cmd = shell(
+            "ping -n 3 127.0.0.1 >nul & echo late> marker",
+            "sleep 2; echo late > marker",
+        );
+        cmd.current_dir(dir.path());
+        assert!(capture_deadline(&mut cmd, b"", Duration::from_millis(200)).is_err());
+        std::thread::sleep(Duration::from_secs(5));
+        assert!(
+            !dir.path().join("marker").exists(),
+            "child outlived the deadline"
+        );
+    }
 }

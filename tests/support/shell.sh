@@ -16,9 +16,13 @@ called(){ grep -qF -- "$1" "$CALLS"; }
 forget(){ : > "$CALLS"; }
 fail(){ echo "FAIL: $*" >&2; exit 1; }
 # Runs in a subshell, so a function that exits does not end the test.
+# `set -e` stays on inside, as in the real scripts: bash drops it anywhere left of `||`.
 expect_status(){
-    local want=$1 got=0; shift
-    ( "$@" ) > "$TMP/out" 2>&1 || got=$?
+    local want=$1 got; shift
+    set +e
+    ( set -e; "$@" ) > "$TMP/out" 2>&1
+    got=$?
+    set -e
     [[ $got == "$want" ]] || { cat "$TMP/out" >&2; fail "expected $want, got $got: $*"; }
 }
 says(){ grep -q -- "$1" "$TMP/out" || { cat "$TMP/out" >&2; fail "output lacks: $1"; }; }

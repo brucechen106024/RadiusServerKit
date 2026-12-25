@@ -1,5 +1,5 @@
 # Ubuntu packages, without letting the distro services start. $1 is 1 on a first install.
-POLICY="${POLICY:-/usr/sbin/policy-rc.d}"
+POLICY=/usr/sbin/policy-rc.d
 policy_owned=0
 cleanup(){ if [[ $policy_owned == 1 ]]; then rm -f "$POLICY"; fi; }
 install_packages(){

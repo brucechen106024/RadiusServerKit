@@ -1,5 +1,8 @@
 . "$(dirname "$0")/../support/shell.sh"
+# The block that stops services starting is at a fixed path, whatever the environment says.
+POLICY="$TMP/from-environment"
 lib packages
+[[ "$POLICY" == /usr/sbin/policy-rc.d ]] || fail "policy path taken from the environment"
 POLICY="$TMP/policy-rc.d"
 # `blocked`: dpkg would be told not to start any service (policy-rc.d exits 101).
 state(){ local code=0; if [[ -x $POLICY ]]; then "$POLICY" || code=$?; fi; [[ $code == 101 ]] && echo blocked || { [[ -e $POLICY ]] && echo present || echo none; }; }

@@ -19,6 +19,8 @@ struct App {
     host: String,
     project: PathBuf,
     job: Arc<Mutex<Value>>,
+    /// The enrolled target for a role; `load_profile` outside tests.
+    profile: fn(bool) -> Result<Target>,
 }
 #[derive(Deserialize)]
 struct Request {
@@ -101,7 +103,7 @@ async fn start_job(
     let Some(reviewed) = req.reviewed_target.as_ref() else {
         return err(StatusCode::BAD_REQUEST, "Review the selected target first");
     };
-    let target = match load_profile(op.uses_build_profile()) {
+    let target = match (app.profile)(op.uses_build_profile()) {
         Ok(t) => match verify_target_snapshot(reviewed, t) {
             Ok(verified) => verified,
             Err(_) => return target_changed(),
@@ -146,6 +148,7 @@ pub async fn start(project: PathBuf) -> Result<()> {
         host: host.clone(),
         project,
         job: Arc::new(Mutex::new(json!({"state":"idle"}))),
+        profile: load_profile,
     };
     let routes = router(app);
     let url = format!("http://{host}/");
@@ -165,7 +168,10 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
 
-    async fn post(token: &str, body: String) -> (u16, String) {
+    const PROFILE: fn(bool) -> Result<Target> = |_| Ok(rsk_core::testing::target());
+
+    /// Sends `request` to a fresh server; `{host}` stands for its address.
+    async fn send(request: String) -> (u16, String) {
         let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let host = format!("127.0.0.1:{}", socket.local_addr().unwrap().port());
         let app = App {
@@ -173,13 +179,10 @@ mod tests {
             host: host.clone(),
             project: ".".into(),
             job: Arc::new(Mutex::new(json!({"state":"idle"}))),
+            profile: PROFILE,
         };
         tokio::spawn(async move { axum::serve(socket, router(app)).await });
-        let request = format!(
-            "POST /api/job HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-RSK-Token: {token}\r\n\
-             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
+        let request = request.replace("{host}", &host);
         let response = tokio::task::spawn_blocking(move || {
             let mut stream = std::net::TcpStream::connect(host).unwrap();
             let _ = stream.write_all(request.as_bytes());
@@ -190,6 +193,50 @@ mod tests {
         .await
         .unwrap();
         (response[9..12].parse().unwrap(), response)
+    }
+    async fn post_from(host: &str, origin: &str, token: &str, body: String) -> (u16, String) {
+        send(format!(
+            "POST /api/job HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nX-RSK-Token: {token}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await
+    }
+    async fn post(token: &str, body: String) -> (u16, String) {
+        post_from("{host}", "http://{host}", token, body).await
+    }
+    async fn get(path: &str, host: &str, token: &str) -> u16 {
+        send(format!(
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nX-RSK-Token: {token}\r\nConnection: close\r\n\r\n"
+        ))
+        .await
+        .0
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn another_host_or_origin_is_rejected() {
+        let body = r#"{"action":"status","confirm":false}"#;
+        for (host, origin) in [
+            ("attacker.example", "http://{host}"),
+            ("{host}", "http://attacker.example"),
+            ("attacker.example", "http://attacker.example"),
+        ] {
+            let status = post_from(host, origin, "good", body.into()).await.0;
+            assert_eq!(status, 403, "{host} {origin}");
+        }
+        for path in ["/", "/api/job"] {
+            assert_eq!(get(path, "attacker.example", "good").await, 403, "{path}");
+        }
+        assert_eq!(get("/api/job", "{host}", "good").await, 200);
+        assert_eq!(get("/api/job", "{host}", "bad").await, 403);
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_target_other_than_the_reviewed_one_is_refused() {
+        let mut reviewed = rsk_core::testing::target();
+        reviewed.host = "192.0.2.200".into();
+        let body = json!({"action":"status","confirm":false,"reviewed_target":reviewed});
+        let (status, response) = post("good", body.to_string()).await;
+        assert_eq!(status, 409, "{response}");
+        assert!(response.contains("target_changed"));
     }
     const BODY: &str = r#"{"action":"repair","confirm":false,"sudo_password":"SECRETMARK"}"#;
 

@@ -84,7 +84,7 @@ mod tests {
             "bin/rsk-helper",
             "scripts/install.sh",
             "scripts/manage.sh",
-            "scripts/lib/part.sh",
+            "scripts/lib/health.sh",
             "VERSION",
             "Cargo.lock",
             "manifest.json",
@@ -93,5 +93,23 @@ mod tests {
         }
         fs::write(binaries.join("rsk-server"), "tampered").unwrap();
         assert!(assemble(dir.path(), &binaries, &manifest, &dir.path().join("again")).is_err());
+    }
+    #[test]
+    fn a_file_changed_after_verification_is_not_released() {
+        for name in [
+            "scripts/lib/health.sh",
+            "VERSION",
+            "bin/linux/x86_64/Cargo.lock",
+        ] {
+            let dir = TempDir::new().unwrap();
+            let binaries = fixture(dir.path()).unwrap();
+            let manifest = verify_inputs(dir.path(), &binaries, "x86_64").unwrap();
+            fs::write(dir.path().join(name), "changed").unwrap();
+            let root = dir.path().join("release");
+            assert!(
+                assemble(dir.path(), &binaries, &manifest, &root).is_err(),
+                "{name}"
+            );
+        }
     }
 }

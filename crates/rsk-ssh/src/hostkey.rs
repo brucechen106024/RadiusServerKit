@@ -117,4 +117,20 @@ pub(crate) mod tests {
         fs::write(&known, format!("{good}{other}")).unwrap();
         assert!(!pinned(&known, &good_fp).unwrap());
     }
+    #[test]
+    fn the_stored_line_names_the_enrolled_host_and_port() {
+        let temp = TempDir::new().unwrap();
+        let (line, fingerprint) = key(temp.path(), "a");
+        let scanned = line.replacen("h ", "somewhere-else ", 1);
+        let target = Target {
+            host: "192.0.2.7".into(),
+            port: 2222,
+            fingerprint,
+            ..rsk_core::testing::target()
+        };
+        assert_eq!(
+            matching_keys(&scanned, &target).unwrap(),
+            line.replacen("h ", "[192.0.2.7]:2222 ", 1)
+        );
+    }
 }
