@@ -8,6 +8,7 @@
 | [02-verification.md](02-verification.md) | 要測部署腳本、做故障注入、判斷一個測試是否真的有效 |
 | [03-ai-workflow.md](03-ai-workflow.md) | 用 Claude Code 等 AI 代理開發，或在多個 AI 之間交接 |
 | [04-pitfalls.md](04-pitfalls.md) | 遇到怪問題時先查 |
+| [05-connect.md](05-connect.md) | 要從 Windows 連線到伺服器，包括沒有主控台的自動化情境 |
 
 ## 最重要的十條
 
