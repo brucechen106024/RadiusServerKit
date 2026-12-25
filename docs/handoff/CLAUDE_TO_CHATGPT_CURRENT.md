@@ -75,7 +75,7 @@ Evidence, versions, limits and artifact SHA-256 are in `docs/VALIDATION.md`.
 None. The owner approved installing `eapoltest` on the VM; direct EAP-TLS then passed.
 
 ## Next proposed changes
-1. `install.sh` sets `previous` to the outgoing release even when that release failed to install, so rollback can target a failed release (seen on the VM after the listener fault test). Proposed: move `previous` only after a successful install.
+1. Fixed in d5dd9a2: a failed install moved `previous`, and three of four failure exits left `current` on the failed release. Run `rollback` on the VM to complete R3/R7 evidence.
 2. Decide whether `scripts/install.sh` should install `eapoltest`.
 
 ## PROPOSED (nothing implemented)
