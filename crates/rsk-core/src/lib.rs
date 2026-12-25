@@ -14,7 +14,7 @@ pub mod ui;
 pub use command::{capture, capture_input, Outcome};
 pub use files::{path_str, set_mode, sha256_file};
 pub use operation::Operation;
-pub use process::capture_deadline;
+pub use process::{capture_deadline, status_deadline};
 pub use report::{aggregate, Case, Report, Status};
 pub use sudo::{SudoAuth, SudoPassword};
 pub use target::{

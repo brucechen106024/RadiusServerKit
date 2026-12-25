@@ -1,7 +1,12 @@
 //! One enrolled target: pinned SSH options and remote command execution.
-use crate::{hostkey::pinned, openssh::openssh, sudo_command, sudo_failure};
+use crate::{
+    hostkey::pinned, openssh::openssh, sudo::terminal_sudo_command, sudo_command, sudo_failure,
+};
 use anyhow::{bail, Result};
-use rsk_core::{capture_deadline, remote_command, set_mode, state_dir, Outcome, SudoAuth, Target};
+use rsk_core::{
+    capture_deadline, remote_command, set_mode, state_dir, status_deadline, Outcome, SudoAuth,
+    Target,
+};
 use std::{
     fs,
     path::PathBuf,
@@ -142,7 +147,7 @@ impl Ssh {
     ) -> Result<Outcome> {
         let password = match auth {
             SudoAuth::Interactive => {
-                self.exec_interactive(args, true)?;
+                self.exec_terminal(args, remote_timeout)?;
                 return Ok(Outcome {
                     exit_code: 0,
                     stdout: "Interactive operation finished".into(),
@@ -174,22 +179,17 @@ impl Ssh {
         }
         Ok(out)
     }
-    pub fn exec_interactive(&self, args: &[&str], sudo: bool) -> Result<()> {
+    /// sudo asks for the password in the caller's terminal, so output is not captured.
+    fn exec_terminal(&self, args: &[&str], remote_timeout: bool) -> Result<()> {
         let mut cmd = openssh("ssh")?;
         self.options(&mut cmd, false, true)?;
-        let mut all = Vec::new();
-        if sudo {
-            all.extend(["sudo", "--"]);
-        }
-        all.extend_from_slice(args);
-        let status = cmd
-            .arg("-t")
+        cmd.arg("-t")
             .arg(self.host())
-            .arg(remote_command(&all))
+            .arg(terminal_sudo_command(args, remote_timeout))
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .status()?;
+            .stderr(Stdio::inherit());
+        let status = status_deadline(&mut cmd, self.limits.slow)?;
         if !status.success() {
             bail!("Remote operation failed: {status}");
         }
@@ -286,6 +286,13 @@ pub(crate) mod tests {
         let remote = "/tmp/rsk-stage.abcd1234/file";
         assert!(gives_up(|| ssh.upload(&file, remote)) < Duration::from_secs(8));
         assert!(gives_up(|| ssh.download(remote, &file)) < Duration::from_secs(8));
+    }
+    #[test]
+    fn a_sudo_run_in_the_terminal_that_hangs_is_given_up_on() {
+        let (_dir, mut ssh) = silent();
+        ssh.limits.slow = Duration::from_millis(500);
+        let run = || ssh.exec_sudo(&["true"], &SudoAuth::Interactive, false);
+        assert!(gives_up(run) < Duration::from_secs(8));
     }
     #[test]
     fn a_long_build_is_not_cut_off_by_the_command_limit() {

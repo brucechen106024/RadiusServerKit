@@ -21,6 +21,18 @@ pub fn sudo_command(args: &[&str], password: bool, remote_timeout: bool) -> Stri
     all.extend_from_slice(args);
     remote_command(&all)
 }
+/// The remote command line when sudo asks in the caller's terminal. The script itself gets no
+/// terminal input, and the same remote limit applies as with a supplied password.
+pub(crate) fn terminal_sudo_command(args: &[&str], remote_timeout: bool) -> String {
+    let mut all = vec!["sudo", "--"];
+    if remote_timeout {
+        all.extend(["timeout", "--kill-after=60", "1800"]);
+        // timeout runs the script outside the terminal's foreground group: a read would stop it.
+        all.extend(["sh", "-c", "exec </dev/null; exec \"$@\"", "sh"]);
+    }
+    all.extend_from_slice(args);
+    remote_command(&all)
+}
 /// A fixed message when sudo itself refused; its own output is not passed on.
 pub fn sudo_failure(stderr: &str) -> Option<&'static str> {
     if stderr.contains("sudo: a password is required") {
@@ -61,6 +73,17 @@ mod tests {
                 "{command}"
             );
         }
+    }
+    #[test]
+    fn a_terminal_install_keeps_the_remote_limit() {
+        assert_eq!(
+            terminal_sudo_command(&["bash", "/x.sh"], true),
+            "'sudo' '--' 'timeout' '--kill-after=60' '1800' 'sh' '-c' 'exec </dev/null; exec \"$@\"' 'sh' 'bash' '/x.sh'"
+        );
+        assert_eq!(
+            terminal_sudo_command(&["bash", "/x.sh"], false),
+            "'sudo' '--' 'bash' '/x.sh'"
+        );
     }
     #[test]
     fn sudo_failures_are_recognised() {
