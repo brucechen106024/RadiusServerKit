@@ -19,7 +19,7 @@ slint::slint! {
             Text { text: root.target; font-size: 16px; }
             Text { text: "First enrollment: radiusctl connect in CMD. Privileged GUI actions use sudo -n."; wrap: word-wrap; }
             HorizontalBox {
-                operations := ComboBox { model: ["check", "status", "build-linux", "deploy", "update", "lab-preflight", "lab-direct", "lab-wired", "lab-wired-keep", "lab-wireless", "test", "report", "repair", "rollback", "lab-clean", "uninstall", "reset"]; current-index: 0; }
+                operations := ComboBox { model: ["check", "status", "build-linux", "deploy", "update", "lab-preflight", "lab-setup", "lab-direct", "lab-wired", "lab-wired-keep", "lab-wireless", "test", "report", "repair", "rollback", "lab-clean", "uninstall", "reset"]; current-index: 0; }
                 Button { text: root.busy ? "Running..." : "Run"; enabled: !root.busy; clicked => { root.execute(operations.current-value, consent.checked); } }
             }
             consent := CheckBox { text: "I authorize the selected operation"; }

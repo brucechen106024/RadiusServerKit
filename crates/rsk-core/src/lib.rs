@@ -188,6 +188,7 @@ pub enum Operation {
     Update,
     BuildLinux,
     LabPreflight,
+    LabSetup,
     LabDirect,
     LabWired,
     LabWiredKeep,
@@ -209,6 +210,7 @@ impl Operation {
             Self::Update => "update",
             Self::BuildLinux => "build-linux",
             Self::LabPreflight => "lab-preflight",
+            Self::LabSetup => "lab-setup",
             Self::LabDirect => "lab-direct",
             Self::LabWired => "lab-wired",
             Self::LabWiredKeep => "lab-wired-keep",
@@ -232,6 +234,7 @@ impl Operation {
             Self::Deploy
                 | Self::Update
                 | Self::BuildLinux
+                | Self::LabSetup
                 | Self::LabDirect
                 | Self::LabWired
                 | Self::LabWiredKeep
@@ -323,6 +326,12 @@ mod tests {
         assert!(Operation::Uninstall.needs_confirmation());
         assert!(!Operation::Check.needs_confirmation());
         assert!(Operation::parse("rm -rf /").is_err());
+    }
+    #[test]
+    fn lab_setup_installs_only_after_confirmation() {
+        let op = Operation::parse("lab-setup").expect("lab-setup is a fixed operation");
+        assert_eq!(op.action(), "lab-setup");
+        assert!(op.needs_confirmation() && op.privileged());
     }
     #[test]
     fn blocked_is_not_pass() {

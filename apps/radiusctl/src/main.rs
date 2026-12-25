@@ -9,7 +9,7 @@ use std::{path::PathBuf, process::ExitCode};
 #[command(version, about = "RadiusServerKit Rust deployment controller")]
 struct Cli {
     #[arg(
-        help = "connect, check, build-linux, deploy, update, status, test, lab-preflight, lab-direct, lab-wired, lab-wired-keep, lab-wireless, report, rollback, repair, lab-clean, reset, uninstall, tunnel, webui"
+        help = "connect, check, build-linux, deploy, update, status, test, lab-preflight, lab-setup, lab-direct, lab-wired, lab-wired-keep, lab-wireless, report, rollback, repair, lab-clean, reset, uninstall, tunnel, webui"
     )]
     action: String,
     #[arg(long)]

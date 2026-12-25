@@ -38,6 +38,12 @@ report)
  exec 9>/run/lock/radiusserverkit-deploy.lock; flock -n 9 || { echo "Busy";exit 2; }
  HELPER="$BASE/current/bin/rsk-helper"
  case "$action" in
+ lab-setup)
+  # Lab-only tools. --no-upgrade leaves the installed RADIUS and web packages as they are.
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  apt-get install -y --no-upgrade eapoltest freeradius-utils hostapd wpasupplicant iproute2 nftables iputils-ping tcpdump tshark openssl
+  systemctl disable --now hostapd.service 2>/dev/null || true ;;
  lab-preflight|lab-direct|lab-wired|lab-wired-keep|lab-wireless) "$HELPER" "$action";;
  test)
    result=0; for mode in lab-direct lab-wired lab-wireless;do "$HELPER" "$mode" || result=1;done;exit "$result";;

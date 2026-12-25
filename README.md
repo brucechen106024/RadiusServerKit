@@ -60,6 +60,7 @@ Linux output: bin/linux/x86_64, rsk-server and rsk-helper plus Cargo.lock and ma
 
 ## Lab
     radius.bat lab-preflight --interactive
+    radius.bat lab-setup --confirm --interactive   (installs missing lab tools, including eapoltest)
     radius.bat lab-direct --confirm --interactive
     radius.bat lab-wired --confirm --interactive
     radius.bat lab-wired-keep --confirm --interactive
