@@ -31,6 +31,9 @@ status)
   systemctl is-active "$s" || result=1
  done
  cat "$BASE/current/VERSION" || result=1
+ if [[ -e "$BASE/current/.unverified" ]]; then
+  echo "Release has not passed its checks: run repair or rollback."; result=1
+ fi
  if [[ $result == 0 ]]; then echo "Health: PASS"; else echo "Health: FAIL"; fi
  exit "$result"
  ;;

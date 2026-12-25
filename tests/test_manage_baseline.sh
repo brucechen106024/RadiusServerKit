@@ -34,6 +34,14 @@ if FAIL_SERVICE=rsk-radius bash "$tmp/manage.sh" status > "$tmp/result"; then
   echo "inactive service returned success" >&2; exit 1
 fi
 grep -qx 'Health: FAIL' "$tmp/result"
+# A release that never passed its checks is not healthy, even with every service running.
+touch "$tmp/base/current/.unverified"
+if bash "$tmp/manage.sh" status > "$tmp/result"; then
+  echo "unverified release returned success" >&2; exit 1
+fi
+grep -qx 'Health: FAIL' "$tmp/result"
+grep -q 'repair' "$tmp/result"
+rm "$tmp/base/current/.unverified"
 bash "$tmp/manage.sh" test > "$tmp/result"
 printf 'lab-direct\nlab-wired\n' > "$tmp/expected"
 cmp "$tmp/expected" "$TEST_CALLS"
