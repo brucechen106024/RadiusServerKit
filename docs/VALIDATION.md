@@ -138,4 +138,4 @@ Do not represent project as fully complete until all claimed capabilities pass r
 - 移除產品、套件和控制端公鑰後，`provision.bat --confirm --sudo-password-stdin` 一個指令完成（約 2.5 分鐘）：重新註冊、部署、認證測試。
 - Windows 164 項、VM 162 項 Rust 測試、shell 區塊、管理腳本分派、PKI 通過。
 - 未涵蓋：終端機的密碼提示（需要人操作）、在還原的快照上跑一鍵部署。
-
+- 既有缺陷，未修：`report` 指令不使用 sudo，但 `/var/lib/radiusserverkit/reports` 只有 root 與 `rskweb` 能讀；一般 SSH 帳號得到空白結果且結束碼 0。網頁的報告清單正常。
