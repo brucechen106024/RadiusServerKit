@@ -11,7 +11,7 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 ## Results at the final candidate
 | Gate | Result | Evidence |
 |---|---|---|
-| R1 Windows | PARTIAL | `cargo fmt --check`, 48 tests, Studio builds (at `15554e0`; no Rust change since), release build and `verify-release` at `bdecee9`. The review-target flow and the password fields have not been used by hand |
+| R1 Windows | PASS, limits below | `cargo fmt --check`, 48 tests, release build. At `bdecee9` the owner ran `lab-preflight` with the password field in Studio and in the local WebUI: the correct password succeeded and a wrong one gave `sudo authentication failed` in both. Copy output buttons added after that; see limits |
 | R2 Ubuntu 24.04 build | PASS | `build_release.bat --all` with `--locked` at `bdecee9`; 46 tests on the VM at `15554e0`; mocked status and baseline script at `bdecee9` |
 | R3 deploy | PASS, limits below | `radiusctl deploy --confirm --sudo-password-stdin` at `bdecee9`; installed manifest, binaries and scripts match the hashes below; `status` gives `Health: PASS`. Rollback, repair, failed-install recovery and reboot were checked on earlier builds |
 | R4 RADIUS / EAPOL / data plane | PASS, limits below | product CLI at `bdecee9`: direct 5 of 5 (run `0cd537daa800`), wired 12 of 12 (run `2e412f337d0c`) |
@@ -30,6 +30,9 @@ Windows 10.0.26300, Rust/Cargo 1.101.0, Slint 1.19.1, OpenSSH for Windows 9.5p2.
 - `status` exits nonzero when a service is inactive or VERSION is missing (not a protocol health check). `test` runs direct and wired; wireless stays BLOCKED.
 - Script stubs: install 6, release links 24, rollback/repair 27 checks passed.
 - Codex reviewed `689f3a4..15554e0` with the requesting-code-review skill: 1 Important (`status` ignored `.unverified`), fixed test-first in `bdecee9`; 1 Minor withdrawn after discussion. It read code only and then agreed to deploy. `bridge review --agent codex` was also tried and returned no review: the diff exceeded its context limit, then it blocked the smaller diff as potentially sensitive.
+
+## Copy output buttons
+Added to Studio and the local WebUI after the owner's check. The WebUI button has an offline test; Studio only compiles. Neither has been clicked by hand. No lifecycle script or Linux source changed; Linux artifacts were rebuilt because `webui` and `apps` are part of the source manifest, and were not redeployed.
 
 ## sudo password input
 - Interfaces: CLI interactive (default when stdin and stdout are terminals), CLI `--sudo-password-stdin`, masked fields in the local WebUI and Studio. Nothing is stored.

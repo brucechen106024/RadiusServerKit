@@ -18,11 +18,11 @@ Gates, hashes, evidence and limits are in `docs/VALIDATION.md`; this file does n
 ## Review items
 | Item | State |
 |---|---|
-| A1 target consent | applied; hand check of Studio and WebUI pending (owner) |
+| A1 target consent | applied; owner used the review flow and password field in Studio and WebUI |
 | A2 provenance | applied; tamper and schema 1 rejection checked offline; installed with manifest on the VM |
 | A3 packaging round trip | checked with real CMD |
 | A4 health and baseline | applied; `status` now also fails on an unverified release; live `Health: PASS` |
-| A5 owner actions (admin password, TLS trust, GUI sudo) | not done |
+| A5 owner actions | GUI sudo passed (right and wrong password, both UIs); admin password and TLS trust not done |
 | A6 lab-only packages | not done; `install.sh` still installs them |
 | proxy_requests=no | deferred, as advised |
 | B (alpha.3 lab rework), C | not started |
@@ -30,3 +30,7 @@ Gates, hashes, evidence and limits are in `docs/VALIDATION.md`; this file does n
 ## Open
 - Deployed bdecee9: direct 5/5, wired 12/12.
 - Codex review done (skill requesting-code-review); finding fixed. Bridge review produced no result (context limit, then sensitive-content block).
+
+## Owner requests (not implemented)
+- Automated testing of the interfaces.
+- The interfaces are too basic.
