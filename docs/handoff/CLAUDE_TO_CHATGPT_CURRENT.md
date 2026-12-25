@@ -75,7 +75,7 @@ Evidence, versions, limits and artifact SHA-256 are in `docs/VALIDATION.md`.
 None. The owner approved installing `eapoltest` on the VM; direct EAP-TLS then passed.
 
 ## Next proposed changes
-1. Fixed in d5dd9a2: a failed install moved `previous`, and three of four failure exits left `current` on the failed release. Run `rollback` on the VM to complete R3/R7 evidence.
+1. Fixed in d5dd9a2: a failed install moved `previous`, and three of four failure exits left `current` on the failed release. `rollback` and `repair` had the same gap and are fixed in d02dede; both were run on the VM.
 2. Decide whether `scripts/install.sh` should install `eapoltest`.
 
 ## PROPOSED (nothing implemented)
