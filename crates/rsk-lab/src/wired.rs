@@ -1,338 +1,322 @@
-//! The wired 802.1X run: authenticator, supplicant, data-plane gate and negative cases.
-use crate::{
-    lab::Lab,
-    system::{ns, wait},
-    verdict::{certificate_rejected, missing_packets, stayed_denied},
-};
-use anyhow::{bail, Context, Result};
-use rsk_core::{capture, capture_input, path_str};
-use std::{fs, path::Path, process::Command, thread, time::Duration};
+//! The wired 802.1X run: what happens in which order, and what each case is judged on.
+//! `wired_host` carries it out on a real network.
+use crate::verdict::{missing_packets, stayed_denied};
+use anyhow::Result;
 
-/// Rules of the private data-plane gate: closed drops everything from the supplicant side.
-fn gate_rules(allow: bool) -> &'static str {
-    if allow {
-        "flush chain inet rsk gate\n"
+/// The clients that must not get access.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Client {
+    /// Presents a certificate from an untrusted issuer.
+    Rogue,
+    /// The valid identity, while the RADIUS server is stopped.
+    RadiusDown,
+}
+
+/// The network under test; a simulated one in tests.
+pub(crate) trait Wire {
+    /// Creates the link and the data-plane gate, initially open.
+    fn connect(&mut self) -> Result<()>;
+    fn gate(&mut self, allow: bool) -> Result<()>;
+    /// Whether traffic from the client side gets through.
+    fn ping(&self) -> bool;
+    fn start_capture(&mut self) -> Result<()>;
+    /// Starts the authenticator and a supplicant with the valid identity.
+    fn start_peers(&mut self) -> Result<()>;
+    fn authorized(&self) -> bool;
+    /// Whether the authenticator still answers.
+    fn alive(&self) -> bool;
+    fn logoff(&mut self) -> Result<()>;
+    /// Restarts the authenticator, then lets `client` try. Returns whether an attempt showed.
+    fn attempt(&mut self, client: Client) -> Result<bool>;
+    /// Whether the logs name the certificate as the reason for the rejection.
+    fn certificate_rejected(&self) -> bool;
+    fn stop_radius(&mut self) -> Result<()>;
+    /// Stops the capture and returns it decoded.
+    fn captured(&mut self) -> Result<String>;
+    fn wait(&self, test: &dyn Fn(&Self) -> bool, seconds: u64) -> bool
+    where
+        Self: Sized;
+    fn pause(&self, seconds: u64);
+    fn record(&mut self, name: &str, ok: bool, detail: &str);
+}
+
+pub(crate) fn scenario<W: Wire>(net: &mut W) -> Result<()> {
+    net.connect()?;
+    net.gate(false)?;
+    let blocked = !net.ping();
+    net.record("preauth_data_plane", blocked, "Private ICMP blocked");
+    net.start_capture()?;
+    net.start_peers()?;
+    let pass = net.wait(&|n| n.authorized(), 30);
+    net.record(
+        "wired_eap_tls",
+        pass,
+        "Actual authenticator AUTHORIZED flag",
+    );
+    if pass {
+        net.gate(true)?;
+        let open = net.ping();
+        net.record("postauth_data_plane", open, "Private ICMP allowed");
+        net.logoff()?;
+        let deauth = net.wait(&|n| stayed_denied(n.alive(), n.authorized()), 15);
+        follow(net)?;
+        net.record("logoff_authenticator", deauth, "Authenticator deauthorized");
+        blocked_case(net, "logoff_data_plane");
     } else {
-        "flush chain inet rsk gate\nadd rule inet rsk gate iifname \"rska0\" drop\n"
+        blocked_case(net, "failed_auth_fail_closed");
     }
+    net.gate(false)?;
+    // Negative cases. Each needs proof that an attempt really happened, so that a supplicant
+    // which never started cannot pass.
+    net.attempt(Client::Rogue)?;
+    let rejected = net.certificate_rejected();
+    let denied = stayed_denied(net.alive(), net.authorized());
+    net.record(
+        "untrusted_client_rejected",
+        rejected && denied,
+        "Server reported unknown CA and never authorized",
+    );
+    follow(net)?;
+    blocked_case(net, "untrusted_client_data_plane");
+    net.stop_radius()?;
+    let tried = net.attempt(Client::RadiusDown)?;
+    net.pause(15);
+    let denied = stayed_denied(net.alive(), net.authorized());
+    net.record(
+        "radius_down_not_authorized",
+        tried && denied,
+        "Attempt started but never authorized",
+    );
+    follow(net)?;
+    blocked_case(net, "radius_down_data_plane");
+    let decoded = net.captured()?;
+    let missing = missing_packets(&decoded);
+    net.record(
+        "packet_evidence",
+        missing.is_empty(),
+        &format!("Capture lacks: [{}]", missing.join(", ")),
+    );
+    Ok(())
 }
-fn authenticator_config(secret: &str, control: &Path) -> String {
-    format!("interface=rska0\ndriver=wired\nieee8021x=1\neap_server=0\nauth_server_addr=127.0.0.1\nauth_server_port=1812\nauth_server_shared_secret={secret}\nctrl_interface={}\n", control.display())
+/// In the negative cases the gate follows the authenticator, so that a wrong authorization lets
+/// the ping through and fails the data-plane case.
+fn follow(net: &mut impl Wire) -> Result<()> {
+    let allow = net.authorized();
+    net.gate(allow)
 }
-fn rogue_config(supplicant: &str) -> String {
-    supplicant
-        .replace("/pki/client.pem", "/rogue.pem")
-        .replace("/pki/client.key", "/rogue.key")
-}
-fn is_authorized(exit_code: i32, station: &str) -> bool {
-    exit_code == 0 && station.contains("[AUTHORIZED]")
-}
-
-impl Lab {
-    pub(crate) fn wired(&mut self) -> Result<()> {
-        let a = self.auth.clone();
-        let c = self.client.clone();
-        capture(Command::new("ip").args([
-            "link", "add", "rska0", "netns", &a, "type", "veth", "peer", "name", "rskc0", "netns",
-            &c,
-        ]))?
-        .ensure("isolated veth pair")?;
-        for (n, dev, addr) in [
-            (&a, "rska0", "198.18.0.1/30"),
-            (&c, "rskc0", "198.18.0.2/30"),
-        ] {
-            capture(Command::new("ip").args(["-n", n, "addr", "add", addr, "dev", dev]))?
-                .ensure("lab address")?;
-            capture(Command::new("ip").args(["-n", n, "link", "set", dev, "up"]))?
-                .ensure("lab interface")?;
-        }
-        let info = capture(Command::new("ip").args(["-n", &c, "-j", "link", "show", "rskc0"]))?
-            .ensure("client MAC")?;
-        let value: serde_json::Value = serde_json::from_str(&info.stdout)?;
-        let mac = value[0]["address"]
-            .as_str()
-            .context("MAC unavailable")?
-            .to_string();
-        capture(&mut ns(&a, &["nft", "add", "table", "inet", "rsk"]))?
-            .ensure("private nft table")?;
-        capture(&mut ns(
-            &a,
-            &[
-                "nft",
-                "add",
-                "chain",
-                "inet",
-                "rsk",
-                "gate",
-                "{ type filter hook input priority 0; policy accept; }",
-            ],
-        ))?
-        .ensure("private nft chain")?;
-        let gate = |allow: bool| -> Result<()> {
-            capture_input(
-                &mut ns(&a, &["nft", "-f", "-"]),
-                gate_rules(allow).as_bytes(),
-            )?
-            .ensure("gate")?;
-            Ok(())
-        };
-        let ping = || {
-            capture(&mut ns(&c, &["ping", "-c", "1", "-W", "1", "198.18.0.1"]))
-                .map(|x| x.exit_code == 0)
-                .unwrap_or(false)
-        };
-        gate(false)?;
-        self.case("preauth_data_plane", !ping(), "Private ICMP blocked");
-        let pcap = self.dir.join("wired.pcap");
-        self.spawn(
-            &a,
-            "capture",
-            &[
-                "tcpdump",
-                "-U",
-                "--immediate-mode",
-                "-i",
-                "any",
-                "-Z",
-                "root",
-                "-w",
-                path_str(&pcap)?,
-            ],
-        )?;
-        let hdir = self.dir.join("hostap");
-        let wdir = self.dir.join("wpa");
-        fs::create_dir(&hdir)?;
-        fs::create_dir(&wdir)?;
-        let h = self.dir.join("hostapd.conf");
-        fs::write(&h, authenticator_config(&self.secret, &hdir))?;
-        let w = self.dir.join("wpa.conf");
-        fs::write(
-            &w,
-            format!(
-                "ctrl_interface={}\n{}",
-                wdir.display(),
-                self.supplicant_config()
-            ),
-        )?;
-        self.spawn(&a, "hostapd", &["hostapd", path_str(&h)?])?;
-        if !wait(|| hdir.join("rska0").exists(), 10) {
-            bail!("hostapd control socket unavailable");
-        }
-        self.spawn(
-            &c,
-            "supplicant",
-            &[
-                "wpa_supplicant",
-                "-D",
-                "wired",
-                "-i",
-                "rskc0",
-                "-c",
-                path_str(&w)?,
-            ],
-        )?;
-        let authorized = || {
-            capture(&mut ns(
-                &a,
-                &[
-                    "hostapd_cli",
-                    "-p",
-                    hdir.to_str().unwrap_or(""),
-                    "-i",
-                    "rska0",
-                    "sta",
-                    &mac,
-                ],
-            ))
-            .map(|x| is_authorized(x.exit_code, &x.stdout))
-            .unwrap_or(false)
-        };
-        let alive = || {
-            capture(&mut ns(
-                &a,
-                &[
-                    "hostapd_cli",
-                    "-p",
-                    hdir.to_str().unwrap_or(""),
-                    "-i",
-                    "rska0",
-                    "ping",
-                ],
-            ))
-            .is_ok_and(|x| x.stdout.contains("PONG"))
-        };
-        // In the negative cases the gate follows the authenticator, so that a wrong
-        // authorization lets the ping through and fails the data-plane case.
-        let follow = || gate(authorized());
-        let pass = wait(|| authorized(), 30);
-        self.case(
-            "wired_eap_tls",
-            pass,
-            "Actual authenticator AUTHORIZED flag",
-        );
-        if pass {
-            gate(true)?;
-            self.case("postauth_data_plane", ping(), "Private ICMP allowed");
-            let _ = capture(&mut ns(
-                &c,
-                &["wpa_cli", "-p", path_str(&wdir)?, "-i", "rskc0", "logoff"],
-            ));
-            let deauth = wait(|| stayed_denied(alive(), authorized()), 15);
-            follow()?;
-            self.case("logoff_authenticator", deauth, "Authenticator deauthorized");
-            self.case("logoff_data_plane", !ping(), "Private ICMP blocked");
-        } else {
-            self.case("failed_auth_fail_closed", !ping(), "Private ICMP blocked");
-        }
-        gate(false)?;
-        // Negative cases. Each needs proof that an attempt really happened, so that a supplicant
-        // which never started cannot pass.
-        self.stop_last_child();
-        let rogue_key = self.dir.join("rogue.key");
-        let rogue_pem = self.dir.join("rogue.pem");
-        capture(Command::new("openssl").args([
-            "req",
-            "-x509",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-days",
-            "1",
-            "-subj",
-            "/CN=lab-client",
-            "-addext",
-            "extendedKeyUsage=clientAuth",
-            "-keyout",
-            path_str(&rogue_key)?,
-            "-out",
-            path_str(&rogue_pem)?,
-        ]))?
-        .ensure("untrusted client certificate")?;
-        let rogue = self.dir.join("rogue.conf");
-        let text = rogue_config(&format!(
-            "ctrl_interface={}\n{}",
-            wdir.display(),
-            self.supplicant_config()
-        ));
-        fs::write(&rogue, text)?;
-        self.restart_authenticator(&a, "hostapd-rogue", &h, &hdir)?;
-        self.attempt(&c, "rogue", &rogue, "CTRL-EVENT-EAP-FAILURE")?;
-        let read = |name: &str| fs::read_to_string(self.dir.join(name)).unwrap_or_default();
-        let rejected = certificate_rejected(&read("rogue.log"), &read("radius.log"));
-        self.case(
-            "untrusted_client_rejected",
-            rejected && stayed_denied(alive(), authorized()),
-            "Server reported unknown CA and never authorized",
-        );
-        follow()?;
-        self.case(
-            "untrusted_client_data_plane",
-            !ping(),
-            "Private ICMP blocked",
-        );
-        self.stop_last_child();
-        // The RADIUS server is the first child; stop it and retry with the valid identity.
-        if let Some(radius) = self.children.first_mut() {
-            radius.kill()?;
-            radius.wait()?;
-        }
-        self.restart_authenticator(&a, "hostapd-down", &h, &hdir)?;
-        let tried = self.attempt(&c, "radius-down", &w, "CTRL-EVENT-EAP-STARTED")?;
-        thread::sleep(Duration::from_secs(15));
-        self.case(
-            "radius_down_not_authorized",
-            tried && stayed_denied(alive(), authorized()),
-            "Attempt started but never authorized",
-        );
-        follow()?;
-        self.case("radius_down_data_plane", !ping(), "Private ICMP blocked");
-        // Stop tcpdump (the second child) with SIGINT so that it flushes, then read what it saw.
-        if let Some(tcpdump) = self.children.get_mut(1) {
-            capture(Command::new("kill").args(["-INT", &tcpdump.id().to_string()]))?
-                .ensure("stop capture")?;
-            tcpdump.wait()?;
-        }
-        let decoded = capture(Command::new("tcpdump").args(["-nr", path_str(&pcap)?]))
-            .map(|x| x.stdout)
-            .unwrap_or_default();
-        let missing = missing_packets(&decoded);
-        self.case(
-            "packet_evidence",
-            missing.is_empty(),
-            &format!("Capture lacks: [{}]", missing.join(", ")),
-        );
-        Ok(())
-    }
-    /// Replace hostapd (the newest child) so that no earlier session state is reused.
-    fn restart_authenticator(
-        &mut self,
-        net: &str,
-        name: &str,
-        config: &Path,
-        control: &Path,
-    ) -> Result<()> {
-        self.stop_last_child();
-        fs::remove_dir_all(control)?;
-        fs::create_dir(control)?;
-        self.spawn(net, name, &["hostapd", path_str(config)?])?;
-        if !wait(|| control.join("rska0").exists(), 10) {
-            bail!("hostapd control socket unavailable");
-        }
-        Ok(())
-    }
-    /// Start a supplicant and report whether its log shows `event`.
-    fn attempt(&mut self, net: &str, name: &str, config: &Path, event: &str) -> Result<bool> {
-        self.spawn(
-            net,
-            name,
-            &[
-                "wpa_supplicant",
-                "-D",
-                "wired",
-                "-i",
-                "rskc0",
-                "-c",
-                path_str(config)?,
-            ],
-        )?;
-        let log = self.dir.join(format!("{name}.log"));
-        Ok(wait(
-            || fs::read_to_string(&log).is_ok_and(|t| t.contains(event)),
-            30,
-        ))
-    }
+fn blocked_case(net: &mut impl Wire, name: &str) {
+    let blocked = !net.ping();
+    net.record(name, blocked, "Private ICMP blocked");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_closed_gate_drops_the_supplicant_side() {
-        assert!(gate_rules(false).contains("iifname \"rska0\" drop"));
-        assert!(!gate_rules(true).contains("drop"));
-        assert!(gate_rules(true).starts_with("flush chain"));
+    /// A network whose data plane obeys the gate. The flags say how it misbehaves.
+    #[derive(Default)]
+    struct Fake {
+        events: Vec<String>,
+        cases: Vec<(String, bool)>,
+        open: bool,
+        client: &'static str,
+        radius_down: bool,
+        refuses_valid_client: bool,
+        ignores_logoff: bool,
+        accepts_rogue: bool,
+        accepts_without_radius: bool,
+        no_certificate_evidence: bool,
+        authenticator_dies: bool,
+        never_attempts: bool,
+        empty_capture: bool,
     }
-    #[test]
-    fn only_the_authorized_flag_authorizes() {
-        assert!(is_authorized(0, "flags=[AUTH][AUTHORIZED]"));
-        assert!(!is_authorized(1, "[AUTHORIZED]"));
-        assert!(!is_authorized(0, "flags=[AUTH]"));
+    impl Wire for Fake {
+        fn connect(&mut self) -> Result<()> {
+            self.events.push("connect".into());
+            self.open = true;
+            Ok(())
+        }
+        fn gate(&mut self, allow: bool) -> Result<()> {
+            self.events.push(format!("gate {allow}"));
+            self.open = allow;
+            Ok(())
+        }
+        fn ping(&self) -> bool {
+            self.open
+        }
+        fn start_capture(&mut self) -> Result<()> {
+            self.events.push("capture".into());
+            Ok(())
+        }
+        fn start_peers(&mut self) -> Result<()> {
+            self.events.push("peers".into());
+            self.client = "valid";
+            Ok(())
+        }
+        fn authorized(&self) -> bool {
+            match self.client {
+                "valid" => !self.refuses_valid_client,
+                "logged off" => self.ignores_logoff,
+                "rogue" => self.accepts_rogue,
+                "radius-down" => self.accepts_without_radius,
+                _ => false,
+            }
+        }
+        fn alive(&self) -> bool {
+            !self.authenticator_dies
+        }
+        fn logoff(&mut self) -> Result<()> {
+            self.events.push("logoff".into());
+            self.client = "logged off";
+            Ok(())
+        }
+        fn attempt(&mut self, client: Client) -> Result<bool> {
+            // Negative cases start closed, even after a logoff that was ignored.
+            assert!(client != Client::Rogue || !self.open, "gate left open");
+            self.client = match client {
+                Client::Rogue => "rogue",
+                Client::RadiusDown => "radius-down",
+            };
+            assert!(
+                client != Client::RadiusDown || self.radius_down,
+                "RADIUS must be stopped first"
+            );
+            self.events.push(format!("attempt {}", self.client));
+            Ok(!self.never_attempts)
+        }
+        fn certificate_rejected(&self) -> bool {
+            !self.no_certificate_evidence
+        }
+        fn stop_radius(&mut self) -> Result<()> {
+            self.events.push("stop radius".into());
+            self.radius_down = true;
+            Ok(())
+        }
+        fn captured(&mut self) -> Result<String> {
+            Ok(if self.empty_capture {
+                String::new()
+            } else {
+                "EAPOL Access-Accept Access-Reject ICMP echo request ICMP echo reply".into()
+            })
+        }
+        fn wait(&self, test: &dyn Fn(&Self) -> bool, _: u64) -> bool {
+            test(self)
+        }
+        fn pause(&self, _: u64) {}
+        fn record(&mut self, name: &str, ok: bool, _: &str) {
+            self.cases.push((name.into(), ok));
+        }
     }
-    #[test]
-    fn the_authenticator_uses_the_lab_radius_secret() {
-        let text = authenticator_config("s3cret", Path::new("/run/h"));
-        assert!(text.contains("auth_server_shared_secret=s3cret\n"));
-        assert!(text.contains("ctrl_interface=/run/h\n") && text.contains("ieee8021x=1\n"));
+    fn run(mut fake: Fake) -> Fake {
+        scenario(&mut fake).unwrap();
+        fake
     }
+    fn failed(fake: &Fake) -> Vec<&str> {
+        let failed = fake.cases.iter().filter(|case| !case.1);
+        failed.map(|case| case.0.as_str()).collect()
+    }
+
     #[test]
-    fn the_rogue_client_presents_the_untrusted_certificate() {
-        let text = rogue_config(
-            "ca=\"/d/pki/ca.pem\" cert=\"/d/pki/client.pem\" key=\"/d/pki/client.key\"",
-        );
+    fn a_healthy_run_passes_every_case_and_ends_closed() {
+        let fake = run(Fake::default());
+        let names: Vec<_> = fake.cases.iter().map(|case| case.0.as_str()).collect();
         assert_eq!(
-            text,
-            "ca=\"/d/pki/ca.pem\" cert=\"/d/rogue.pem\" key=\"/d/rogue.key\""
+            names,
+            [
+                "preauth_data_plane",
+                "wired_eap_tls",
+                "postauth_data_plane",
+                "logoff_authenticator",
+                "logoff_data_plane",
+                "untrusted_client_rejected",
+                "untrusted_client_data_plane",
+                "radius_down_not_authorized",
+                "radius_down_data_plane",
+                "packet_evidence",
+            ]
         );
+        assert!(failed(&fake).is_empty(), "{:?}", failed(&fake));
+        assert!(!fake.open);
+    }
+    #[test]
+    fn the_gate_is_closed_before_any_client_can_authenticate() {
+        let fake = run(Fake::default());
+        assert_eq!(
+            fake.events[..4],
+            ["connect", "gate false", "capture", "peers"]
+        );
+    }
+    #[test]
+    fn a_refused_client_never_gets_the_gate_opened() {
+        let fake = run(Fake {
+            refuses_valid_client: true,
+            ..Fake::default()
+        });
+        assert_eq!(failed(&fake), ["wired_eap_tls"]);
+        assert!(fake
+            .cases
+            .contains(&("failed_auth_fail_closed".into(), true)));
+        assert!(!fake.events.contains(&"gate true".to_string()));
+    }
+    #[test]
+    fn a_wrong_authorization_fails_both_the_flag_and_the_data_plane() {
+        for (fake, cases) in [
+            (
+                Fake {
+                    ignores_logoff: true,
+                    ..Fake::default()
+                },
+                ["logoff_authenticator", "logoff_data_plane"],
+            ),
+            (
+                Fake {
+                    accepts_rogue: true,
+                    ..Fake::default()
+                },
+                ["untrusted_client_rejected", "untrusted_client_data_plane"],
+            ),
+            (
+                Fake {
+                    accepts_without_radius: true,
+                    ..Fake::default()
+                },
+                ["radius_down_not_authorized", "radius_down_data_plane"],
+            ),
+        ] {
+            assert_eq!(failed(&run(fake)), cases);
+        }
+    }
+    #[test]
+    fn a_denial_counts_only_with_proof_that_something_was_tried() {
+        let fake = run(Fake {
+            no_certificate_evidence: true,
+            ..Fake::default()
+        });
+        assert_eq!(failed(&fake), ["untrusted_client_rejected"]);
+        let fake = run(Fake {
+            never_attempts: true,
+            ..Fake::default()
+        });
+        assert_eq!(failed(&fake), ["radius_down_not_authorized"]);
+        let fake = run(Fake {
+            authenticator_dies: true,
+            ..Fake::default()
+        });
+        assert_eq!(
+            failed(&fake),
+            [
+                "logoff_authenticator",
+                "untrusted_client_rejected",
+                "radius_down_not_authorized"
+            ]
+        );
+    }
+    #[test]
+    fn a_capture_without_the_expected_packets_is_not_evidence() {
+        let fake = run(Fake {
+            empty_capture: true,
+            ..Fake::default()
+        });
+        assert_eq!(failed(&fake), ["packet_evidence"]);
     }
 }

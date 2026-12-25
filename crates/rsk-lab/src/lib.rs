@@ -4,6 +4,7 @@ mod lab;
 mod system;
 mod verdict;
 mod wired;
+mod wired_host;
 use anyhow::{bail, Result};
 use lab::Lab;
 use rsk_core::{aggregate, capture, path_str, random_hex, Case, Report, Status};
