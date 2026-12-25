@@ -123,3 +123,10 @@ Do not represent project as fully complete until all claimed capabilities pass r
 ## 2026-12-25 逾時複查後的修正（`066c069`，測試 VM）
 - 主機指紋檢查加上逾時；私鑰權限保護逾時會移除私鑰；遠端建置由建置機端限時。
 - Windows 154 項、VM 152 項 Rust 測試、shell 區塊、管理腳本分派、PKI 通過；建置、部署、`status`、直接與有線認證通過。
+
+## 2026-12-25 全新機器首次安裝（`066c069`，測試 VM 還原到初始快照）
+- 安裝前：沒有本產品的目錄、單元和相關套件，只有 SSH 與系統 DNS／DHCP 在監聽。
+- 註冊、`check`、`deploy`、`status`（`Health: PASS`）、`lab-setup`、`lab-preflight`、`test`（19 項 PASS）通過。
+- 網頁：未登入與錯誤密碼 401，初始密碼 200；三個服務與 MariaDB 已啟用，沒有暫存目錄或 namespace 殘留。
+- 使用既有的 Linux 產物，沒有在全新主機上建置。重開機後的狀態未驗證。
+- 觀察：FreeRADIUS 另有兩個隨機 UDP 埠聽在 `0.0.0.0` 與 `[::]`（代理用 socket，未修改）。
