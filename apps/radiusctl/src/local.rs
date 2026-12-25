@@ -190,6 +190,15 @@ mod tests {
         execute: |_, op, _, _, _| match op {
             Operation::Report => anyhow::bail!("no route"),
             Operation::Check => panic!("SECRETMARK"),
+            // Still running when the next request arrives.
+            Operation::LabPreflight => {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                Ok(rsk_core::Outcome {
+                    exit_code: 0,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                })
+            }
             op => Ok(rsk_core::Outcome {
                 exit_code: i32::from(op != Operation::Status),
                 stdout: op.action().into(),
@@ -391,6 +400,23 @@ mod tests {
             json!({"state":"failed","error":"Operation crashed; remote state unknown"})
         );
         assert_eq!(finished(&host, "status").await["state"], "done");
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_started_job_refuses_the_next_one() {
+        let host = serve(json!({"state":"idle"})).await;
+        let mut answers = Vec::new();
+        for action in ["lab-preflight", "status"] {
+            let body =
+                json!({"action":action,"confirm":true,"reviewed_target":PROFILE(false).unwrap()})
+                    .to_string();
+            let post = format!(
+                "POST /api/job HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-RSK-Token: good\r\n\
+                 Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            answers.push(send_to(host.clone(), post).await.0);
+        }
+        assert_eq!(answers, [202, 409]);
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn only_one_job_runs_at_a_time() {

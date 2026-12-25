@@ -4,15 +4,16 @@ use crate::{
     manifest::{source_files, supported_arch, BUILD_INPUTS},
 };
 use anyhow::{bail, Context, Result};
-use rsk_core::{random_hex, sha256_file, Outcome, Target};
-use rsk_ssh::{staging, Remote, Ssh};
+use rsk_core::{random_hex, sha256_file, Outcome};
+use rsk_ssh::{staging, Remote};
 use std::{collections::BTreeMap, fs, path::Path};
 
-pub fn build_linux(target: Target, project: &Path, out: &Path) -> Result<Outcome> {
-    build_on(&Ssh::new(target)?, project, out)
-}
-
-fn build_on(ssh: &dyn Remote, project: &Path, out: &Path) -> Result<Outcome> {
+/// `connect` runs only after the local snapshot was taken.
+pub(crate) fn build_on<R: Remote>(
+    connect: impl FnOnce() -> Result<R>,
+    project: &Path,
+    out: &Path,
+) -> Result<Outcome> {
     // Capture a local snapshot before opening a remote staging session.
     let source = source_files(project)?;
     let tmp = Scratch::new()?;
@@ -20,7 +21,8 @@ fn build_on(ssh: &dyn Remote, project: &Path, out: &Path) -> Result<Outcome> {
     for (name, hash) in &source {
         copy_checked(&project.join(name), &snapshot.join(name), hash)?;
     }
-    let stage = staging(ssh)?;
+    let ssh = connect()?;
+    let stage = staging(&ssh)?;
     let archive = tmp.0.join("source.tar.gz");
     pack(&snapshot, &archive, BUILD_INPUTS)?;
     let archive_hash = sha256_file(&archive)?;
@@ -168,8 +170,13 @@ mod tests {
     fn a_build_publishes_what_the_host_built() {
         let (dir, remote) = build_host();
         let out = dir.path().join("out");
-        let result = build_on(&remote, dir.path(), &out).unwrap();
+        let result = build_on(|| Ok(&remote), dir.path(), &out).unwrap();
         assert_eq!(result.exit_code, 0);
+        let build = "cargo build --locked --release -p rsk-server -p rsk-helper;";
+        assert!(remote
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("sh -c") && c.contains(build)));
         assert_eq!(fs::read(out.join("x86_64/rsk-server")).unwrap(), b"server");
         assert!(out.join("x86_64/manifest.json").is_file());
         assert_eq!(
@@ -183,7 +190,12 @@ mod tests {
         let remote = FakeRemote::new();
         remote.reply("sh -c", 101, "");
         let out = dir.path().join("out");
-        assert_eq!(build_on(&remote, dir.path(), &out).unwrap().exit_code, 101);
+        assert_eq!(
+            build_on(|| Ok(&remote), dir.path(), &out)
+                .unwrap()
+                .exit_code,
+            101
+        );
         assert!(!remote.called("download") && !out.exists());
         assert!(remote.called("rm -rf"));
     }
@@ -196,7 +208,13 @@ mod tests {
             &"0".repeat(64),
         );
         let out = dir.path().join("out");
-        assert!(build_on(&remote, dir.path(), &out).is_err());
+        assert!(build_on(|| Ok(&remote), dir.path(), &out).is_err());
         assert!(!out.exists());
+    }
+    #[test]
+    fn the_source_is_snapshotted_before_the_host_is_contacted() {
+        let dir = TempDir::new().unwrap();
+        let never = || -> Result<FakeRemote> { panic!("connected") };
+        assert!(build_on(never, dir.path(), &dir.path().join("out")).is_err());
     }
 }

@@ -26,6 +26,8 @@ pub(crate) trait Wire {
     /// Whether the authenticator still answers.
     fn alive(&self) -> bool;
     fn logoff(&mut self) -> Result<()>;
+    /// Stops the supplicant that is running.
+    fn stop_client(&mut self);
     /// Restarts the authenticator, then lets `client` try. Returns whether an attempt showed.
     fn attempt(&mut self, client: Client) -> Result<bool>;
     /// Whether the logs name the certificate as the reason for the rejection.
@@ -36,7 +38,7 @@ pub(crate) trait Wire {
     fn wait(&self, test: &dyn Fn(&Self) -> bool, seconds: u64) -> bool
     where
         Self: Sized;
-    fn pause(&self, seconds: u64);
+    fn pause(&mut self, seconds: u64);
     fn record(&mut self, name: &str, ok: bool, detail: &str);
 }
 
@@ -68,23 +70,24 @@ pub(crate) fn scenario<W: Wire>(net: &mut W) -> Result<()> {
     net.gate(false)?;
     // Negative cases. Each needs proof that an attempt really happened, so that a supplicant
     // which never started cannot pass.
+    net.stop_client();
     net.attempt(Client::Rogue)?;
-    let rejected = net.certificate_rejected();
-    let denied = stayed_denied(net.alive(), net.authorized());
+    let rejected = net.certificate_rejected() && stayed_denied(net.alive(), net.authorized());
     net.record(
         "untrusted_client_rejected",
-        rejected && denied,
+        rejected,
         "Server reported unknown CA and never authorized",
     );
     follow(net)?;
     blocked_case(net, "untrusted_client_data_plane");
+    net.stop_client();
     net.stop_radius()?;
     let tried = net.attempt(Client::RadiusDown)?;
     net.pause(15);
-    let denied = stayed_denied(net.alive(), net.authorized());
+    let denied = tried && stayed_denied(net.alive(), net.authorized());
     net.record(
         "radius_down_not_authorized",
-        tried && denied,
+        denied,
         "Attempt started but never authorized",
     );
     follow(net)?;
@@ -170,6 +173,10 @@ mod tests {
             self.client = "logged off";
             Ok(())
         }
+        fn stop_client(&mut self) {
+            self.events.push("stop client".into());
+            self.client = "";
+        }
         fn attempt(&mut self, client: Client) -> Result<bool> {
             // Negative cases start closed, even after a logoff that was ignored.
             assert!(client != Client::Rogue || !self.open, "gate left open");
@@ -202,7 +209,9 @@ mod tests {
         fn wait(&self, test: &dyn Fn(&Self) -> bool, _: u64) -> bool {
             test(self)
         }
-        fn pause(&self, _: u64) {}
+        fn pause(&mut self, seconds: u64) {
+            self.events.push(format!("pause {seconds}"));
+        }
         fn record(&mut self, name: &str, ok: bool, _: &str) {
             self.cases.push((name.into(), ok));
         }
@@ -244,6 +253,29 @@ mod tests {
         assert_eq!(
             fake.events[..4],
             ["connect", "gate false", "capture", "peers"]
+        );
+    }
+    #[test]
+    fn each_negative_case_starts_without_the_previous_client() {
+        let fake = run(Fake::default());
+        let steps: Vec<_> = fake
+            .events
+            .iter()
+            .filter(|e| !e.starts_with("gate"))
+            .skip_while(|e| *e != "logoff")
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                "logoff",
+                "stop client",
+                "attempt rogue",
+                "stop client",
+                "stop radius",
+                "attempt radius-down",
+                // Long enough for a wrong authorization to show before it is judged.
+                "pause 15",
+            ]
         );
     }
     #[test]

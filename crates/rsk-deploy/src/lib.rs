@@ -5,7 +5,7 @@ mod manifest;
 mod release;
 use anyhow::{bail, Result};
 use archive::send_verified;
-pub use linux_build::build_linux;
+use linux_build::build_on;
 pub use manifest::verify_local_release;
 use release::stage_release;
 use rsk_core::{Operation, Outcome, SudoAuth, Target};
@@ -19,14 +19,25 @@ pub fn run_operation(
     confirm: bool,
     auth: SudoAuth,
 ) -> Result<Outcome> {
+    run_with(|| Ssh::new(target), op, project, confirm, auth)
+}
+
+/// The checks come first: `connect` is what reaches the SSH client and the user's state.
+fn run_with<R: Remote>(
+    connect: impl FnOnce() -> Result<R>,
+    op: Operation,
+    project: &Path,
+    confirm: bool,
+    auth: SudoAuth,
+) -> Result<Outcome> {
     if op.needs_confirmation() && !confirm {
         bail!("Explicit confirmation required: {}", op.action());
     }
     auth.check(op)?;
     if op == Operation::BuildLinux {
-        return build_linux(target, project, &project.join("bin/linux"));
+        return build_on(connect, project, &project.join("bin/linux"));
     }
-    operate(&Ssh::new(target)?, op, project, &auth)
+    operate(&connect()?, op, project, &auth)
 }
 
 /// The remote part of an operation; `run_operation` has checked confirmation and authentication.
@@ -70,11 +81,14 @@ fn operate(ssh: &dyn Remote, op: Operation, project: &Path, auth: &SudoAuth) -> 
 #[cfg(test)]
 mod auth_tests {
     use super::*;
-    use rsk_core::{testing::target, SudoPassword};
+    use rsk_core::SudoPassword;
+    use rsk_ssh::testing::FakeRemote;
 
     fn attempt(op: Operation, confirm: bool) -> String {
         let auth = SudoAuth::Password(SudoPassword::new(b"synthetic".to_vec()).unwrap());
-        run_operation(target(), op, Path::new("."), confirm, auth)
+        // A guard that is gone would reach this, not the real SSH client or user state.
+        let never = || -> Result<FakeRemote> { panic!("connected") };
+        run_with(never, op, Path::new("."), confirm, auth)
             .unwrap_err()
             .to_string()
     }

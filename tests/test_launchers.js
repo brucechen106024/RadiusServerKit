@@ -109,6 +109,7 @@ assert.equal(local.status, 0, local.output);
 assert.deepEqual(local.calls, [...versions, ["cargo", "build", "--locked", "--release", "-p", "radiusctl"]]);
 assert.ok(fs.existsSync(path.join(built.dir, "bin", "windows", "radiusctl.exe")));
 const all = built.run("build_release.bat", "--all");
+assert.equal(all.status, 0, all.output);
 assert.deepEqual(all.calls.at(-1), ["radiusctl", "build-linux", "--confirm"]);
 assert.equal(built.run("build_release.bat", "--all", "radiusctl build-linux=5").status, 1);
 const broken = project({built:false});

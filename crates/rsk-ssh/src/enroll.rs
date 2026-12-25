@@ -232,7 +232,14 @@ mod tests {
             })
         }
         fn login(&self, cmd: &mut Command) -> Result<bool> {
-            let (what, _) = self.record(cmd);
+            let (what, args) = self.record(cmd);
+            // The password login is what installs the profile's key on the server.
+            let remote = args.last().unwrap();
+            assert!(
+                remote.contains(">> \"$HOME/.ssh/authorized_keys\""),
+                "{remote}"
+            );
+            assert!(remote.ends_with("'ssh-ed25519 AAAA test'"), "{remote}");
             Ok(!self.fails(&what))
         }
         fn save(&self, _: &Target, build: bool) -> Result<()> {

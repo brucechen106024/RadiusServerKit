@@ -26,6 +26,21 @@ impl Remote for Ssh {
     }
 }
 
+impl<T: Remote + ?Sized> Remote for &T {
+    fn exec(&self, args: &[&str], sudo: bool) -> Result<Outcome> {
+        (**self).exec(args, sudo)
+    }
+    fn exec_sudo(&self, args: &[&str], auth: &SudoAuth, remote_timeout: bool) -> Result<Outcome> {
+        (**self).exec_sudo(args, auth, remote_timeout)
+    }
+    fn upload(&self, local: &Path, remote: &str) -> Result<()> {
+        (**self).upload(local, remote)
+    }
+    fn download(&self, remote: &str, local: &Path) -> Result<()> {
+        (**self).download(remote, local)
+    }
+}
+
 /// Creates a staging directory on the remote host.
 pub fn staging(remote: &dyn Remote) -> Result<Stage<'_>> {
     let out = remote
@@ -87,7 +102,12 @@ mod tests {
     }
     #[test]
     fn an_unexpected_staging_path_is_refused_and_never_removed() {
-        for path in ["/etc", "/tmp/rsk-stage.short", "/tmp/rsk-stage.abcd1234/.."] {
+        for path in [
+            "/etc",
+            "/tmp/rsk-stage.short",
+            "/tmp/rsk-stage.abcd1234/..",
+            "/tmp/rsk-stage.abc/defg",
+        ] {
             let remote = FakeRemote::new();
             remote.reply("mktemp", 0, path);
             assert!(staging(&remote).is_err(), "{path}");

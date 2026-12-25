@@ -231,9 +231,11 @@ impl Wire for Host<'_> {
         ));
         Ok(())
     }
-    fn attempt(&mut self, client: Client) -> Result<bool> {
-        // The previous supplicant is the newest child.
+    fn stop_client(&mut self) {
+        // The supplicant is the newest child.
         self.lab.stop_last_child();
+    }
+    fn attempt(&mut self, client: Client) -> Result<bool> {
         let (authenticator, name, config, event) = match client {
             Client::Rogue => (
                 "hostapd-rogue",
@@ -284,7 +286,7 @@ impl Wire for Host<'_> {
     fn wait(&self, test: &dyn Fn(&Self) -> bool, seconds: u64) -> bool {
         wait(|| test(self), seconds)
     }
-    fn pause(&self, seconds: u64) {
+    fn pause(&mut self, seconds: u64) {
         thread::sleep(Duration::from_secs(seconds));
     }
     fn record(&mut self, name: &str, ok: bool, detail: &str) {
