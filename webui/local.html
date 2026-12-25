@@ -8,7 +8,7 @@
 <main><h1>Ubuntu deployment</h1><section><h2>Verified SSH target</h2><div id="target" class="target"></div><p id="fingerprint" class="small"></p><p class="small">Enroll or change target using radiusctl connect in the terminal. Initial SSH password is handled by OpenSSH, never stored.</p></section>
 <section><h2>Lifecycle operation</h2><div class="row"><label>Action<select id="action"><option>check</option><option>status</option><option>build-linux</option><option>deploy</option><option>update</option><option>lab-preflight</option><option>lab-setup</option><option>lab-direct</option><option>lab-wired</option><option>lab-wired-keep</option><option>lab-wireless</option><option>test</option><option>report</option><option>rollback</option><option>repair</option><option>lab-clean</option><option>uninstall</option><option>reset</option></select></label><label>sudo password<input type="password" id="sudo" autocomplete="new-password" maxlength="1024"></label><button id="start">Run operation</button><button id="refresh" type="button">Refresh targets</button></div>
 <p><label><input type="checkbox" id="confirm"> I have reviewed the target and authorize this operation.</label></p><p class="small">The password is used once for this operation and is not stored. It travels as plain text over 127.0.0.1 to this program; browser extensions or local malware could read it, and you should decline if the browser offers to save it. Leave empty to use sudo -n.</p></section>
-<section><h2>Operation output <span class="state" id="state">Idle</span></h2><pre id="output">No job has run.</pre></section>
+<section><h2>Operation output <span class="state" id="state">Idle</span></h2><p><button id="copy" type="button">Copy output</button></p><pre id="output">No job has run.</pre></section>
 </main><script>
 const token="__TOKEN__", profiles=__TARGET__, $=id=>document.getElementById(id);
 const headers={"Content-Type":"application/json","X-RSK-Token":token};
@@ -24,6 +24,11 @@ function renderTarget(){
 }
 $("action").onchange=()=>{$("confirm").checked=false;$("sudo").value="";renderTarget()};
 $("refresh").onclick=()=>location.reload();
+$("copy").onclick=async()=>{
+  try{await navigator.clipboard.writeText($("output").textContent);$("copy").textContent="Copied"}
+  catch(e){$("copy").textContent="Copy failed"}
+  setTimeout(()=>{$("copy").textContent="Copy output"},1500);
+};
 async function status(){
   try{
     const r=await fetch("/api/job",{headers});

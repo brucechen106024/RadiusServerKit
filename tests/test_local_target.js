@@ -26,7 +26,10 @@ const mockFetch=async (url, options)=>{
   }
   return {ok:true,json:async()=>({state:"idle"})};
 };
+let copied, clipboardFails=false;
 const context=vm.createContext({
+  navigator:{clipboard:{writeText:async text=>{if(clipboardFails)throw Error("denied");copied=text}}},
+  setTimeout(){},
   document:{getElementById:id},fetch:mockFetch,setInterval(){},
   location:{reload(){refreshed=true;}},
 });
@@ -54,5 +57,11 @@ const context=vm.createContext({
   assert.equal(id("start").disabled,true);
   await id("start").onclick();assert.equal(posts,2);
   id("refresh").onclick();assert.equal(refreshed,true);
+  // Copy puts exactly the shown output on the clipboard, and says when it cannot.
+  id("output").textContent="line one\nline two";
+  await id("copy").onclick();
+  assert.equal(copied,"line one\nline two");assert.equal(id("copy").textContent,"Copied");
+  clipboardFails=true;await id("copy").onclick();
+  assert.equal(id("copy").textContent,"Copy failed");
   console.log("PASS: displayed build/deploy profiles, consent reset, submitted snapshot, stale-target refusal UI");
 })().catch(e=>{console.error(e);process.exitCode=1;});

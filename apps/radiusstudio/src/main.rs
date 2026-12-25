@@ -33,7 +33,8 @@ slint::slint! {
                 sudo := LineEdit { input-type: password; }
             }
             consent := CheckBox { text: "I authorize the selected operation"; }
-            TextEdit { text: root.output; read-only: true; vertical-stretch: 1; }
+            Button { text: "Copy output"; clicked => { log.select-all(); log.copy(); } }
+            log := TextEdit { text: root.output; read-only: true; vertical-stretch: 1; }
         }
     }
 }
