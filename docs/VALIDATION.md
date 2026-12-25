@@ -2,7 +2,7 @@
 
 > **Historical evidence:** The results below predate the decision B unified WebUI candidate. Slint results apply only to the old code, not the new candidate. See [UI_UNIFICATION.md](UI_UNIFICATION.md) for current verification and blocked gates.
 
-Updated 2026-12-25. Final candidate: `bdecee9` (branch `rust-migration`): the alpha.2 review fixes plus `status` reporting an unverified release as unhealthy. It is deployed on the lab VM. alpha.2 is not declared.
+Updated 2026-12-25. Final candidate: `bdecee9` (branch `rust-migration`): the alpha.2 review fixes plus `status` reporting an unverified release as unhealthy. Later work is recorded in the dated sections at the end of this file; the lab VM now runs `9a65a21`. alpha.2 is not declared.
 
 ## Scope / decisions
 All self-owned application code in Rust; mature native tools retained. Windows controls the build; Linux x86_64 is compiled over SSH. Native OpenSSH/SFTP adapter. **Since 2026-12-25 the only supported build and deploy platform is Ubuntu 24.04 x86_64** (owner decision); 22.04 is deferred. Nine original functional requirements remain targets.
