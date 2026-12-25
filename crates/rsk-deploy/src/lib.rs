@@ -61,9 +61,7 @@ pub fn build_linux(target: Target, project: &Path, out: &Path) -> Result<Outcome
         return Ok(result);
     }
     let arch = result.stdout.lines().last().unwrap_or("").trim();
-    if !["x86_64", "aarch64"].contains(&arch) {
-        bail!("Unsupported build architecture");
-    }
+    supported_arch(arch)?;
     let output = out.join(arch);
     fs::create_dir_all(&output)?;
     // Keep verified files until all downloads complete, then promote them together.
@@ -103,6 +101,12 @@ pub fn build_linux(target: Target, project: &Path, out: &Path) -> Result<Outcome
         stderr: result.stderr,
     })
 }
+fn supported_arch(arch: &str) -> Result<()> {
+    if arch != "x86_64" {
+        bail!("Unsupported Linux architecture: only x86_64 is supported");
+    }
+    Ok(())
+}
 fn stage_release(project: &Path, ssh: &Ssh) -> Result<(Scratch, String)> {
     let arch = ssh
         .exec(&["uname", "-m"], false)?
@@ -110,9 +114,7 @@ fn stage_release(project: &Path, ssh: &Ssh) -> Result<(Scratch, String)> {
         .stdout
         .trim()
         .to_string();
-    if !["x86_64", "aarch64"].contains(&arch.as_str()) {
-        bail!("Unsupported Linux architecture");
-    }
+    supported_arch(&arch)?;
     let binaries = project.join("bin/linux").join(&arch);
     let manifest: serde_json::Value = serde_json::from_slice(
         &fs::read(binaries.join("manifest.json")).context("Build Linux artifacts first")?,
@@ -172,5 +174,15 @@ pub fn run_operation(
             if interactive && op.privileged(){ssh.exec_interactive(&args,true)?;Ok(Outcome{exit_code:0,stdout:"Interactive operation finished".into(),stderr:String::new()})}
             else{ssh.exec(&args,op.privileged())}
         }
+    }
+}
+
+#[cfg(test)]
+mod arch_tests {
+    #[test]
+    fn only_x86_64_is_supported() {
+        assert!(super::supported_arch("x86_64").is_ok());
+        assert!(super::supported_arch("aarch64").is_err());
+        assert!(super::supported_arch("").is_err());
     }
 }

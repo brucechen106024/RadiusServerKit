@@ -5,6 +5,7 @@ umask 027
 SRC="$(realpath "${1:?release directory required}")"
 . /etc/os-release
 [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]] || { echo "BLOCKED: unsupported Ubuntu $ID $VERSION_ID"; exit 2; }
+[[ "$(uname -m)" == x86_64 ]] || { echo "BLOCKED: only x86_64 is supported"; exit 2; }
 VER="$(cat "$SRC/VERSION")"
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]] || exit 2
 BASE=/opt/radiusserverkit; CONF=/etc/radiusserverkit; DATA=/var/lib/radiusserverkit
@@ -149,8 +150,9 @@ for unit in rsk-radius rsk-web rsk-nginx mariadb; do systemctl is-active "$unit"
 for _ in $(seq 30); do ss -H -lun | awk '{print $4}' | grep -q ':1812$' && break; sleep 1; done
 if ! ss -H -lun | awk '{print $4}' | grep -q ':1812$'; then echo "FAIL: RADIUS is not listening on 1812" >&2; exit 1; fi
 if ss -H -lun | awk '{print $4}' | grep -E ':(1812|1813)$' | grep -Ev '^(127[.]0[.]0[.]1|\[::1\]|::1):'; then
-    systemctl stop rsk-radius
-    echo "FAIL: unexpected non-loopback RADIUS listener; stopped managed RADIUS" >&2
+    systemctl disable --now rsk-radius
+    echo "FAIL: unexpected non-loopback RADIUS listener; stopped and disabled managed RADIUS" >&2
+    echo "Set each ipv6addr listener under /etc/radiusserverkit/raddb to ::1, then deploy again." >&2
     exit 1
 fi
 echo "Installation completed. Production RADIUS and HTTPS bind loopback only. Physical NAS, SQL integration and external HTTPS exposure require explicit configuration."
