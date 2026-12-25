@@ -193,7 +193,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn oversized_body_is_rejected() {
         let body = format!(
-            r#"{{"action":"status","confirm":false,"sudo_password":"{}"}}"#,
+            r#"{{"action":"repair","confirm":false,"sudo_password":"{}"}}"#,
             "a".repeat(5000)
         );
         assert_eq!(post("good", body).await.0, 413);

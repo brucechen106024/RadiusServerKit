@@ -49,10 +49,12 @@ impl SudoPassword {
         line.push(b'\n');
         line
     }
+    /// A second line of defence only: the remote script never receives the password. Short values
+    /// are left alone, because masking them in ordinary words would give them away.
     pub fn redact(&self, text: &str) -> String {
         match std::str::from_utf8(&self.0) {
-            Ok(secret) => text.replace(secret, "[redacted]"),
-            Err(_) => text.to_string(),
+            Ok(secret) if secret.len() >= 8 => text.replace(secret, "[redacted]"),
+            _ => text.to_string(),
         }
     }
 }
@@ -133,8 +135,16 @@ mod tests {
         assert!(SudoAuth::Interactive.check(Operation::Status).is_ok());
     }
     #[test]
+    fn short_passwords_are_not_redacted() {
+        // Replacing every "ab" in ordinary text would show the reader what the password is.
+        assert_eq!(
+            password("ab").unwrap().redact("a stable table"),
+            "a stable table"
+        );
+    }
+    #[test]
     fn redact_replaces_the_password() {
-        let secret = password("hunter2").unwrap();
-        assert_eq!(secret.redact("x hunter2 y"), "x [redacted] y");
+        let secret = password("hunter2-long").unwrap();
+        assert_eq!(secret.redact("x hunter2-long y"), "x [redacted] y");
     }
 }

@@ -68,7 +68,7 @@ ssh -T <host> env LC_ALL=C sudo -S -k -p '' -- [timeout --kill-after=60 1800] sh
 - 內層 `sh` 先把 stdin 接到 `/dev/null`。即使主機免密碼、sudo 沒讀走密碼，遠端腳本也讀不到。
 - 只送一次。sudo 讀到 EOF 即結束，沒有重試。
 - 指令由固定動作名稱組成，沒有使用者可控的 shell 字串。
-- 回傳的 stdout / stderr 中若出現密碼字串，以 `[redacted]` 取代。
+- 回傳的 stdout / stderr 中若出現密碼字串，以 `[redacted]` 取代。只處理 8 bytes 以上的密碼：太短的字串會出現在一般單字裡，遮蔽位置反而洩漏內容。
 - 認證失敗回報固定訊息「sudo authentication failed」，結束碼非 0。
 
 ## 逾時
@@ -82,7 +82,7 @@ ssh -T <host> env LC_ALL=C sudo -S -k -p '' -- [timeout --kill-after=60 1800] sh
 
 ## 命令列
 
-- 需要 sudo 的動作、沒帶任何旗標：stdin 是終端機就用互動模式；不是終端機就用 `sudo -n`（需要密碼時失敗並提示旗標）。
+- 需要 sudo 的動作、沒帶任何旗標：stdin 與 stdout 都是終端機才用互動模式（否則提示會跑進檔案或管線）；其餘用 `sudo -n`（需要密碼時失敗並提示旗標）。
 - `--sudo-password-stdin` 與 `--interactive` 互斥。
 - 只有指定此旗標才讀 stdin；不因 stdin 被重導向而自動啟用。
 - stdin 是終端機時拒絕（避免明碼顯示），提示改用 `--interactive`。

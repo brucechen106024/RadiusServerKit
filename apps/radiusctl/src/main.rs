@@ -57,13 +57,14 @@ async fn main() -> ExitCode {
         }
     }
 }
-/// Interactive is the default in a terminal. Piped input is read only when asked for by flag.
+/// Interactive is the default when both ends are a terminal. Piped input is read only when asked for by flag.
 fn cli_auth(
     op: Operation,
     confirm: bool,
     interactive: bool,
     password_stdin: bool,
     stdin_is_terminal: bool,
+    stdout_is_terminal: bool,
     stdin: impl Read,
 ) -> Result<SudoAuth> {
     if password_stdin {
@@ -81,7 +82,8 @@ fn cli_auth(
         }
         return Ok(SudoAuth::Password(SudoPassword::read_from(stdin)?));
     }
-    Ok(if interactive || (op.privileged() && stdin_is_terminal) {
+    let can_prompt = stdin_is_terminal && stdout_is_terminal;
+    Ok(if interactive || (op.privileged() && can_prompt) {
         SudoAuth::Interactive
     } else {
         SudoAuth::NonInteractive
@@ -124,6 +126,7 @@ async fn run(cli: Cli) -> Result<u8> {
                 cli.interactive,
                 cli.sudo_password_stdin,
                 terminal,
+                std::io::stdout().is_terminal(),
                 stdin.lock(),
             )?;
             let result = rsk_deploy::run_operation(
@@ -161,13 +164,23 @@ mod tests {
     }
     #[test]
     fn password_is_read_from_stdin_only_with_the_flag() {
-        let auth = cli_auth(Operation::Repair, true, false, true, false, &b"pw\r\n"[..]).unwrap();
+        let auth = cli_auth(
+            Operation::Repair,
+            true,
+            false,
+            true,
+            false,
+            false,
+            &b"pw\r\n"[..],
+        )
+        .unwrap();
         assert!(matches!(auth, SudoAuth::Password(_)));
         for interactive in [true, false] {
             cli_auth(
                 Operation::Repair,
                 true,
                 interactive,
+                false,
                 false,
                 false,
                 MustNotRead,
@@ -177,24 +190,56 @@ mod tests {
     }
     #[test]
     fn terminal_stdin_is_refused_for_the_password_flag() {
-        let error = cli_auth(Operation::Repair, true, false, true, true, MustNotRead);
+        let error = cli_auth(
+            Operation::Repair,
+            true,
+            false,
+            true,
+            true,
+            true,
+            MustNotRead,
+        );
         assert!(error.err().unwrap().to_string().contains("--interactive"));
     }
     #[test]
     fn password_flag_is_checked_before_stdin_is_read() {
         for (op, confirm) in [(Operation::Status, true), (Operation::Repair, false)] {
-            assert!(cli_auth(op, confirm, false, true, false, MustNotRead).is_err());
+            assert!(cli_auth(op, confirm, false, true, false, false, MustNotRead).is_err());
         }
     }
     #[test]
     fn terminal_without_flags_is_interactive() {
-        let auth = cli_auth(Operation::Repair, true, false, false, true, MustNotRead).unwrap();
+        let auth = cli_auth(
+            Operation::Repair,
+            true,
+            false,
+            false,
+            true,
+            true,
+            MustNotRead,
+        )
+        .unwrap();
         assert!(matches!(auth, SudoAuth::Interactive));
+    }
+    #[test]
+    fn redirected_output_without_flags_does_not_prompt() {
+        // The sudo prompt would go into the file or pipe and the command would seem to hang.
+        let auth = cli_auth(
+            Operation::Repair,
+            true,
+            false,
+            false,
+            true,
+            false,
+            MustNotRead,
+        )
+        .unwrap();
+        assert!(matches!(auth, SudoAuth::NonInteractive));
     }
     #[test]
     fn piped_without_flags_uses_sudo_n() {
         for op in [Operation::Repair, Operation::Status] {
-            let auth = cli_auth(op, true, false, false, false, MustNotRead).unwrap();
+            let auth = cli_auth(op, true, false, false, false, false, MustNotRead).unwrap();
             assert!(matches!(auth, SudoAuth::NonInteractive));
         }
     }

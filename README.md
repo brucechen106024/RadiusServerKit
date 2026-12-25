@@ -44,7 +44,13 @@ Enroll the deployment host:
     deploy.bat --confirm --interactive
     status.bat
 
-The first connection uses OpenSSH console prompt. A dedicated per-target Ed25519 key with restricted local file permissions is created; it is not encrypted at rest, protect the user storage. Host fingerprint verified each operation; no automatic acceptance or unrestricted sudo grants. Local UI jobs use sudo -n; if password required, execute operation through CLI with --interactive. No secrets in the project config, command line or reports.
+The first connection uses OpenSSH console prompt. A dedicated per-target Ed25519 key with restricted local file permissions is created; it is not encrypted at rest, protect the user storage. Host fingerprint verified each operation; no automatic acceptance or unrestricted sudo grants. No secrets in the project config, command line or reports.
+
+**sudo password.** In a terminal, a privileged command without flags prompts interactively (same as --interactive). The local WebUI and Studio have a masked password field, used once and not stored; empty means sudo -n. The WebUI sends it as plain text over 127.0.0.1. For trusted automation, `--sudo-password-stdin` reads it from piped input (close the pipe after writing); never put it on a command line. PowerShell:
+
+    (Get-Credential -UserName ubuntu -Message sudo).GetNetworkCredential().Password | .\radius.bat lab-preflight --sudo-password-stdin
+
+Windows PowerShell may alter non-ASCII characters in piped text. Privileged remote commands give up after 1900 s; the remote state is then unknown.
 
 To rebuild both Windows and Linux after enrollment:
 
