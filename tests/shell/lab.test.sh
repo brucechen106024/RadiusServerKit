@@ -14,6 +14,7 @@ unset FAIL_LAB
 
 forget; expect_status 0 lab_setup
 called "apt-get install -y --no-upgrade eapoltest" || fail "lab tools not installed without upgrade"
+grep -q '^apt-get install .*-o DPkg::Lock::Timeout=600' "$CALLS" || fail "a busy package lock would abort lab-setup"
 called "systemctl disable --now hostapd.service" || fail "hostapd left enabled"
 
 # Only a hostapd that lab-setup itself brought in has its service switched off.

@@ -10,7 +10,7 @@ install_packages(){
     if [[ $1 == 1 ]]; then printf '#!/bin/sh\nexit 101\n' >"$POLICY";chmod 755 "$POLICY";policy_owned=1;fi
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y freeradius freeradius-utils freeradius-mysql mariadb-server nginx apache2-utils openssl iproute2
+    apt-get install -y freeradius freeradius-utils freeradius-mysql mariadb-server nginx apache2-utils openssl iproute2 -o DPkg::Lock::Timeout=600
     cleanup;policy_owned=0
     # No activation of package-provided RADIUS or default Nginx site.
     systemctl disable --now freeradius.service 2>/dev/null || true

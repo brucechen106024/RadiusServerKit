@@ -29,3 +29,6 @@ for lab_only in hostapd wpasupplicant nftables tcpdump tshark iputils-ping eapol
  [[ " $installed " != *" $lab_only "* ]] || fail "lab tool installed for production: $lab_only"
 done
 ! grep -q hostapd "$CALLS" || fail "a production install touched hostapd"
+
+# A freshly booted Ubuntu runs its own updates for minutes: wait for the package lock, do not fail.
+grep -q '^apt-get install .*-o DPkg::Lock::Timeout=600' "$CALLS" || fail "a busy package lock would abort the install"
