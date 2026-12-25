@@ -183,6 +183,7 @@ pub(crate) mod tests {
             "webui/test.html",
             "scripts/install.sh",
             "scripts/manage.sh",
+            "scripts/extra/note.sh",
         ]
         .map(String::from)
         .into_iter()

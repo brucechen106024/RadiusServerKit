@@ -52,8 +52,8 @@ async fn index(State(app): State<App>, headers: HeaderMap) -> Response {
     }
     let html = rsk_core::ui::controller(
         &app.token,
-        load_profile(false).ok(),
-        load_profile(true).ok(),
+        (app.profile)(false).ok(),
+        (app.profile)(true).ok(),
     );
     (
         [(axum::http::header::CACHE_CONTROL, "no-store")],
@@ -168,7 +168,14 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
 
-    const PROFILE: fn(bool) -> Result<Target> = |_| Ok(rsk_core::testing::target());
+    /// The build profile differs from the deployment one, so a mix-up shows.
+    const PROFILE: fn(bool) -> Result<Target> = |build| {
+        let mut target = rsk_core::testing::target();
+        if build {
+            target.host = "192.0.2.99".into();
+        }
+        Ok(target)
+    };
 
     /// Sends `request` to a fresh server; `{host}` stands for its address.
     async fn send(request: String) -> (u16, String) {
@@ -228,6 +235,31 @@ mod tests {
         }
         assert_eq!(get("/api/job", "{host}", "good").await, 200);
         assert_eq!(get("/api/job", "{host}", "bad").await, 403);
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_operation_is_checked_against_the_profile_of_its_role() {
+        for (action, other_role) in [("build-linux", false), ("status", true)] {
+            let body = json!({"action":action,"confirm":true,
+                "reviewed_target":PROFILE(other_role).unwrap()});
+            let (status, response) = post("good", body.to_string()).await;
+            assert_eq!(status, 409, "{action}: {response}");
+        }
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_page_shows_each_profile_under_its_role() {
+        let request = "GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n";
+        let (status, page) = send(request.into()).await;
+        assert_eq!(status, 200);
+        let config = page
+            .split(r#"<script id="rsk-config" type="application/json">"#)
+            .nth(1)
+            .unwrap()
+            .split("</script>")
+            .next()
+            .unwrap();
+        let config: Value = serde_json::from_str(config).unwrap();
+        assert_eq!(config["profiles"]["deploy"], json!(PROFILE(false).unwrap()));
+        assert_eq!(config["profiles"]["build"], json!(PROFILE(true).unwrap()));
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn a_target_other_than_the_reviewed_one_is_refused() {

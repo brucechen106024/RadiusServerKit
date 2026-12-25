@@ -52,11 +52,18 @@ mod tests {
             detail: String::new(),
         };
         assert_eq!(aggregate(&[case(Status::Pass)]), Status::Pass);
+        // A failure outweighs a case that did not run.
+        for other in [Status::Blocked, Status::Skipped] {
+            let cases = [case(Status::Fail), case(other)];
+            assert_eq!(aggregate(&cases), Status::Fail);
+        }
         for (other, expected) in [
             (Status::Fail, Status::Fail),
             (Status::Blocked, Status::Blocked),
             (Status::Skipped, Status::Blocked),
         ] {
+            let first = [case(other.clone()), case(Status::Pass)];
+            assert_eq!(aggregate(&first), expected);
             assert_eq!(aggregate(&[case(Status::Pass), case(other)]), expected);
         }
     }

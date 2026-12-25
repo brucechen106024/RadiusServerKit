@@ -85,6 +85,7 @@ mod tests {
             "scripts/install.sh",
             "scripts/manage.sh",
             "scripts/lib/health.sh",
+            "scripts/extra/note.sh",
             "VERSION",
             "Cargo.lock",
             "manifest.json",

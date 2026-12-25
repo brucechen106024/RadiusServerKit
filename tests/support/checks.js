@@ -55,7 +55,8 @@ function plan(argv, {linux, hasLinuxTarget}) {
     if (blocks.length) {
         const checks = [];
         for (const block of blocks) {
-            if (block === "webui") { checks.push(...webui); continue; }
+            // The browser test is optional: without --browser it was not asked for.
+            if (block === "webui") { checks.push(...webui.filter(check => !check[3])); continue; }
             const {check, error} = /^(webui|shell)::/.test(block) ? fileCheck(block, linux) : crateCheck(block, linux);
             if (error) return {error};
             checks.push(check);
@@ -83,4 +84,7 @@ function exitCode(results, explicit) {
     return explicit && results.some(r => r[1] === "NOT_RUN") ? 2 : 0;
 }
 
-module.exports = {plan, exitCode, root, linuxTarget};
+/** Cargo also succeeds when a filter matches nothing. */
+const ranTests = output => /test result: ok\. [1-9]\d* passed/.test(output);
+
+module.exports = {plan, exitCode, ranTests, root, linuxTarget};

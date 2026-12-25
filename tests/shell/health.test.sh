@@ -23,6 +23,14 @@ systemctl(){ [[ "$1" != disable ]]; }
 expect_status 2 restart_checked; says "could NOT stop"
 ! grep -q "stopped and disabled" "$TMP/out" || fail "claims RADIUS was stopped"
 
+# Exposed once, then the scan stops working: RADIUS must still be stopped, and the address shown.
+record systemctl; forget; rm -f "$TMP/scans"
+ss(){ [[ ! -e "$TMP/scans" ]] || return 1; : > "$TMP/scans"; echo "UNCONN 0 0 0.0.0.0:1812"; }
+refused(){ radius_exposed || return 9; refuse_radius "deploy again"; }
+expect_status 0 refused; says "0.0.0.0:1812"
+called "systemctl disable --now rsk-radius" || fail "exposed RADIUS left running"
+systemctl(){ [[ "${FAIL_SERVICE:-}" != "$2" ]]; }
+
 # Status: every service, the version, and whether the release passed its checks.
 mkdir -p "$BASE/current"; echo test-version > "$BASE/current/VERSION"
 systemctl(){ if [[ "${FAIL_SERVICE:-}" == "$2" ]]; then echo inactive; return 3; fi; echo active; }

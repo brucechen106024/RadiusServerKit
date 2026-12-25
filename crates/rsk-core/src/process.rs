@@ -101,12 +101,14 @@ mod tests {
     fn a_timed_out_child_does_not_go_on_working() {
         let dir = crate::testing::TempDir::new().unwrap();
         let mut cmd = shell(
-            "ping -n 3 127.0.0.1 >nul & echo late> marker",
-            "sleep 2; echo late > marker",
+            "echo up> started & ping -n 5 127.0.0.1 >nul & echo late> marker",
+            "echo up > started; sleep 4; echo late > marker",
         );
         cmd.current_dir(dir.path());
-        assert!(capture_deadline(&mut cmd, b"", Duration::from_millis(200)).is_err());
-        std::thread::sleep(Duration::from_secs(5));
+        let error = capture_deadline(&mut cmd, b"", Duration::from_millis(1500)).unwrap_err();
+        assert!(error.to_string().contains("timed out"), "{error}");
+        assert!(dir.path().join("started").exists(), "child never ran");
+        std::thread::sleep(Duration::from_secs(6));
         assert!(
             !dir.path().join("marker").exists(),
             "child outlived the deadline"

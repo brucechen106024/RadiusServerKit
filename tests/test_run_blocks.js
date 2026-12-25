@@ -1,6 +1,6 @@
 // Which checks tests/run.js runs for the given arguments.
 const assert = require("node:assert/strict");
-const {plan, exitCode} = require("./support/checks");
+const {plan, exitCode, ranTests} = require("./support/checks");
 
 const windows = {linux:false, hasLinuxTarget:true};
 const names = result => result.checks.filter(check => !check[3]).map(check => check[0]);
@@ -95,3 +95,11 @@ for (const dir of ["crates", "apps"].flatMap(base => fs.readdirSync(path.join(ro
     assert.match(dev, /rsk-core.*test-support/, path.basename(dir) + " uses rsk_core::testing without test-support");
 }
 console.log("PASS: every crate builds its tests alone");
+
+// Asking for the WebUI without --browser asks for nothing that cannot run.
+for (const args of [["webui"], ["webui::policy"], ["rsk-pki"]])
+    assert.deepEqual(plan(args, windows).checks.filter(c => c[3]), [], args.join(" "));
+// Cargo succeeds when nothing matched: a block counts only if a test ran.
+assert.equal(ranTests("running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored"), false);
+assert.equal(ranTests("test result: ok. 0 passed;\ntest result: ok. 3 passed; 0 failed"), true);
+console.log("PASS: a block passes only when it ran");

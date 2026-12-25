@@ -259,18 +259,29 @@ mod tests {
         let (line, fingerprint) = crate::hostkey::tests::key(dir.path(), "id_ed25519");
         fs::write(ssh.known(), &line).unwrap();
         ssh.target.fingerprint = fingerprint;
-        let args = arguments(&ssh, false, true);
         let known = ssh.known().to_string_lossy().replace('\\', "/");
-        for expected in [
-            format!("UserKnownHostsFile=\"{known}\""),
-            format!("GlobalKnownHostsFile=\"{known}\""),
-            "UpdateHostKeys=no".into(),
-            "PreferredAuthentications=publickey".into(),
-        ] {
-            assert!(args.contains(&expected), "{expected}: {args:?}");
+        // Command, first login and file copy alike.
+        for (copy, batch) in [(false, true), (false, false), (true, true), (true, false)] {
+            let args = arguments(&ssh, copy, batch);
+            for expected in [
+                format!("UserKnownHostsFile=\"{known}\""),
+                format!("GlobalKnownHostsFile=\"{known}\""),
+                "UpdateHostKeys=no".into(),
+                "StrictHostKeyChecking=yes".into(),
+                "IdentitiesOnly=yes".into(),
+            ] {
+                let at = args.iter().position(|a| *a == expected);
+                assert!(
+                    at.is_some_and(|at| args[at - 1] == "-o"),
+                    "{expected}: {args:?}"
+                );
+            }
+            // Personal and system ssh_config are replaced by an empty file.
+            let config = args.iter().position(|a| a == "-F").expect("-F") + 1;
+            assert_eq!(fs::read(&args[config]).unwrap(), b"");
         }
-        // Personal and system ssh_config are replaced by an empty file.
-        let config = args.iter().position(|a| a == "-F").expect("-F") + 1;
-        assert_eq!(fs::read(&args[config]).unwrap(), b"");
+        assert!(arguments(&ssh, false, true)
+            .iter()
+            .any(|a| a == "PreferredAuthentications=publickey"));
     }
 }
