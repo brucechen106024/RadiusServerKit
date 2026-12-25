@@ -81,3 +81,9 @@ R5: multi-client, virtual wireless, VLAN, CoA, Accounting, actual NAS and ARM in
 R6: secure SQL/PKI admin, external CA/CRL and test trust isolation, capture decoding/PCAP access.
 R7: robust cancel/retain/recovery, delta update and full reset/purge, authorization and audit.
 Do not represent project as fully complete until all claimed capabilities pass real tests.
+
+## Deployment of the module split (2026-12-25, `07c44b8`)
+- Built with `build_release.bat --all`; on the Ubuntu 24.04 VM: `cargo test --locked --workspace` 51 passed, `tests/test_manage_baseline.sh` PASS, `tests/test_pki.sh` PASS with the real `rsk-helper`.
+- `deploy --confirm --sudo-password-stdin` completed; `status` gives `Health: PASS`; direct 5 of 5 (run `e92c85c342ff`), wired 12 of 12 (run `02bce952f43a`); no namespace left.
+- Installed `rsk-helper` `1fef05b5…caee1` and `rsk-server` `78ef7df2…691c` match the built artifacts; `current` `…20261225074639-26558`, `previous` `…20261225055803-17235`; no `.unverified` mark.
+- Not run: the failed-cleanup path of a lab on real namespaces, the WebUIs against this build.
