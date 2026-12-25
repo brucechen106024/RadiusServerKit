@@ -9,3 +9,5 @@ config/target.json
 config/targets.json
 
 .ai-bridge/
+
+*.zip
