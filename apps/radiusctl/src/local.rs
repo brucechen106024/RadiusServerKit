@@ -192,7 +192,10 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn oversized_body_is_rejected() {
-        let body = format!(r#"{{"action":"status","confirm":false,"sudo_password":"{}"}}"#, "a".repeat(5000));
+        let body = format!(
+            r#"{{"action":"status","confirm":false,"sudo_password":"{}"}}"#,
+            "a".repeat(5000)
+        );
         assert_eq!(post("good", body).await.0, 413);
     }
     #[tokio::test(flavor = "multi_thread")]
@@ -203,4 +206,3 @@ mod tests {
         assert!(!response.contains("SECRETMARK"), "{response}");
     }
 }
-

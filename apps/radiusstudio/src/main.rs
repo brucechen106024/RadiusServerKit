@@ -1,8 +1,8 @@
 //! Native desktop controller. No duplicate deployment logic; uses rsk-deploy.
-use rsk_core::{load_profile, load_target, Operation};
+use rsk_core::{load_profile, load_target, Operation, SudoAuth};
 use slint::ComponentHandle;
 slint::slint! {
-    import { VerticalBox, HorizontalBox, Button, ComboBox, CheckBox, TextEdit } from "std-widgets.slint";
+    import { VerticalBox, HorizontalBox, Button, ComboBox, CheckBox, TextEdit, LineEdit } from "std-widgets.slint";
     export component Studio inherits Window {
         title: "RadiusServerKit Studio";
         width: 880px;
@@ -10,17 +10,21 @@ slint::slint! {
         in-out property <string> target: "Not enrolled";
         in-out property <string> output: "No operation has run.";
         in-out property <bool> busy: false;
-        callback execute(string, bool);
+        callback execute(string, bool, string);
         VerticalBox {
             padding: 22px;
             spacing: 12px;
             Text { text: "RadiusServerKit Studio"; font-size: 24px; font-weight: 700; }
             Text { text: "Windows deployment and virtual 802.1X lab"; }
             Text { text: root.target; font-size: 16px; }
-            Text { text: "First enrollment: radiusctl connect in CMD. Privileged GUI actions use sudo -n."; wrap: word-wrap; }
+            Text { text: "First enrollment: radiusctl connect in CMD. The sudo password is used once and not stored; leave it empty to use sudo -n."; wrap: word-wrap; }
             HorizontalBox {
                 operations := ComboBox { model: ["check", "status", "build-linux", "deploy", "update", "lab-preflight", "lab-setup", "lab-direct", "lab-wired", "lab-wired-keep", "lab-wireless", "test", "report", "repair", "rollback", "lab-clean", "uninstall", "reset"]; current-index: 0; }
-                Button { text: root.busy ? "Running..." : "Run"; enabled: !root.busy; clicked => { root.execute(operations.current-value, consent.checked); } }
+                Button { text: root.busy ? "Running..." : "Run"; enabled: !root.busy; clicked => { root.execute(operations.current-value, consent.checked, sudo.text); sudo.text = ""; } }
+            }
+            HorizontalBox {
+                Text { text: "sudo password"; vertical-alignment: center; }
+                sudo := LineEdit { input-type: password; }
             }
             consent := CheckBox { text: "I authorize the selected operation"; }
             TextEdit { text: root.output; read-only: true; vertical-stretch: 1; }
@@ -33,7 +37,7 @@ fn main() -> anyhow::Result<()> {
         ui.set_target(format!("{}@{}:{} · {}", t.username, t.host, t.port, t.fingerprint).into());
     }
     let weak = ui.as_weak();
-    ui.on_execute(move |action, confirm| {
+    ui.on_execute(move |action, confirm, password| {
         let Some(window) = weak.upgrade() else { return };
         if window.get_busy() {
             return;
@@ -42,12 +46,14 @@ fn main() -> anyhow::Result<()> {
         window.set_output("Working…".into());
         let weak = weak.clone();
         let command = action.to_string();
+        let password = password.to_string();
         std::thread::spawn(move || {
             let result = (|| {
                 let op = Operation::parse(&command)?;
                 let target = load_profile(op == Operation::BuildLinux)?;
                 let project = std::env::current_dir()?;
-                let output = rsk_deploy::run_operation(target, op, &project, confirm, false)?;
+                let auth = SudoAuth::from_field(op, password)?;
+                let output = rsk_deploy::run_operation(target, op, &project, confirm, auth)?;
                 Ok::<String, anyhow::Error>(serde_json::to_string_pretty(&output)?)
             })()
             .unwrap_or_else(|e| format!("ERROR: {e:#}"));

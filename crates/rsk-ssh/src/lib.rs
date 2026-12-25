@@ -37,7 +37,8 @@ pub fn sudo_command(args: &[&str], password: bool, remote_timeout: bool) -> Stri
 pub fn sudo_failure(stderr: &str) -> Option<&'static str> {
     if stderr.contains("sudo: a password is required") {
         Some("sudo needs a password: use --interactive or --sudo-password-stdin, or fill in the password field")
-    } else if stderr.contains("incorrect password attempt") || stderr.contains("no password was provided")
+    } else if stderr.contains("incorrect password attempt")
+        || stderr.contains("no password was provided")
     {
         Some("sudo authentication failed")
     } else {
@@ -632,7 +633,10 @@ mod sudo_tests {
     fn install_is_wrapped_in_timeout() {
         for password in [true, false] {
             let command = sudo_command(&["bash", "/x.sh"], password, true);
-            assert!(command.contains("'--' 'timeout' '--kill-after=60' '1800' "), "{command}");
+            assert!(
+                command.contains("'--' 'timeout' '--kill-after=60' '1800' "),
+                "{command}"
+            );
         }
     }
     #[test]
@@ -641,7 +645,11 @@ mod sudo_tests {
             "sudo: no password was provided\nsudo: 1 incorrect password attempt\n",
             "Sorry, try again.\nsudo: 1 incorrect password attempt\n",
         ] {
-            assert_eq!(sudo_failure(stderr), Some("sudo authentication failed"), "{stderr}");
+            assert_eq!(
+                sudo_failure(stderr),
+                Some("sudo authentication failed"),
+                "{stderr}"
+            );
         }
         let needed = sudo_failure("sudo: a password is required\n").unwrap();
         assert!(needed.contains("--sudo-password-stdin"), "{needed}");

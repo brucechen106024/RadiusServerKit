@@ -1,6 +1,6 @@
 //! Common deployment core for CLI, local Axum and Slint.
 use anyhow::{bail, Context, Result};
-use rsk_core::{capture, random_hex, sha256_file, Operation, Outcome, Target, SudoAuth};
+use rsk_core::{capture, random_hex, sha256_file, Operation, Outcome, SudoAuth, Target};
 use rsk_ssh::{Ssh, Stage};
 use std::{
     fs,

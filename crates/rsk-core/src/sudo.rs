@@ -77,7 +77,10 @@ impl SudoAuth {
     }
     pub fn check(&self, op: Operation) -> Result<()> {
         if matches!(self, Self::Password(_)) && !op.privileged() {
-            bail!("{} does not use sudo; do not supply a password", op.action());
+            bail!(
+                "{} does not use sudo; do not supply a password",
+                op.action()
+            );
         }
         Ok(())
     }

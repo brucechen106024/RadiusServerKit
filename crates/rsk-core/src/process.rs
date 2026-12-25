@@ -29,9 +29,22 @@ pub fn capture_deadline(cmd: &mut Command, input: &[u8], limit: Duration) -> Res
         .stderr(Stdio::piped())
         .spawn()
         .context("Failed to start external tool")?;
-    let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("stdin unavailable"))?;
-    let stdout = drain(child.stdout.take().ok_or_else(|| anyhow!("stdout unavailable"))?);
-    let stderr = drain(child.stderr.take().ok_or_else(|| anyhow!("stderr unavailable"))?);
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| anyhow!("stdin unavailable"))?;
+    let stdout = drain(
+        child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow!("stdout unavailable"))?,
+    );
+    let stderr = drain(
+        child
+            .stderr
+            .take()
+            .ok_or_else(|| anyhow!("stderr unavailable"))?,
+    );
     // The input is at most a password line, far below the pipe buffer. A child that exits without
     // reading it is reported through its exit status.
     let _ = stdin.write_all(input);
@@ -67,7 +80,11 @@ mod tests {
 
     fn shell(windows: &str, unix: &str) -> Command {
         let mut cmd = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
-        cmd.args(if cfg!(windows) { ["/C", windows] } else { ["-c", unix] });
+        cmd.args(if cfg!(windows) {
+            ["/C", windows]
+        } else {
+            ["-c", unix]
+        });
         cmd
     }
     #[test]
@@ -83,6 +100,9 @@ mod tests {
         let error = capture_deadline(&mut cmd, b"", Duration::from_millis(200)).unwrap_err();
         assert!(start.elapsed() < Duration::from_secs(5));
         let text = error.to_string();
-        assert!(text.contains("timed out") && text.contains("remote state unknown"), "{text}");
+        assert!(
+            text.contains("timed out") && text.contains("remote state unknown"),
+            "{text}"
+        );
     }
 }

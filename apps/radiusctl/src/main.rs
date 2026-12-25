@@ -68,7 +68,10 @@ fn cli_auth(
 ) -> Result<SudoAuth> {
     if password_stdin {
         if !op.privileged() {
-            bail!("{} does not use sudo; remove --sudo-password-stdin", op.action());
+            bail!(
+                "{} does not use sudo; remove --sudo-password-stdin",
+                op.action()
+            );
         }
         if op.needs_confirmation() && !confirm {
             bail!("Explicit confirmation required: {}", op.action());
@@ -148,7 +151,12 @@ mod tests {
     }
     #[test]
     fn password_flag_and_interactive_conflict() {
-        let args = ["radiusctl", "repair", "--interactive", "--sudo-password-stdin"];
+        let args = [
+            "radiusctl",
+            "repair",
+            "--interactive",
+            "--sudo-password-stdin",
+        ];
         assert!(Cli::try_parse_from(args).is_err());
     }
     #[test]
@@ -156,7 +164,15 @@ mod tests {
         let auth = cli_auth(Operation::Repair, true, false, true, false, &b"pw\r\n"[..]).unwrap();
         assert!(matches!(auth, SudoAuth::Password(_)));
         for interactive in [true, false] {
-            cli_auth(Operation::Repair, true, interactive, false, false, MustNotRead).unwrap();
+            cli_auth(
+                Operation::Repair,
+                true,
+                interactive,
+                false,
+                false,
+                MustNotRead,
+            )
+            .unwrap();
         }
     }
     #[test]
@@ -183,4 +199,3 @@ mod tests {
         }
     }
 }
-
