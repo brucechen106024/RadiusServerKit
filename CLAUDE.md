@@ -4,3 +4,10 @@ Bridge hooks inject knowledge and capture turns; search only if relevant context
 
 For CBM, use `trace_path` for callers/call paths, `search_code` to locate symbols/text, and `get_code_snippet` to read a located symbol instead of whole files. `search_code` rows already show file and lines; read only the lines you need. Use local search/read for literals or known files. Confirm source before edits; inspect source if the index is unavailable. Never send secrets or invent arguments.
 <!-- Project integration:end -->
+
+## 開發原則（owner，2026-12-25）
+- 只維護一套 WebUI 前端（`webui/`）。
+- 不再導入 Slint、Qt 或另外開發原生 GUI。
+- Windows 與 Ubuntu 共用介面元件及樣式。
+- Rust 統一管理操作契約、權限及驗證。
+- 不引入 Node.js 或 Python 作為產品執行環境（僅限開發測試使用）。

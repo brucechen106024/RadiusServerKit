@@ -7,7 +7,5 @@ if not exist Cargo.lock (
     echo BLOCKED: Cargo.lock missing. Restore the committed lockfile.
     exit /b 2
 )
-cargo test --locked --workspace --exclude radiusstudio
-if errorlevel 1 exit /b %errorlevel%
-cargo check --locked -p radiusstudio
+cargo test --locked --workspace
 exit /b %errorlevel%

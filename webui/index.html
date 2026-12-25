@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>RadiusServerKit</title>
+<style>__RSK_STYLE__</style>
+</head>
+<body>
+<header class="topbar"><div class="brand"><span class="brand-mark" aria-hidden="true">R</span><span>RadiusServerKit</span></div><div id="mode-badge" class="mode"></div></header>
+<main>
+  <div class="heading"><div><p class="eyebrow" id="context"></p><h1 id="page-title"></h1><p id="description"></p></div><button id="refresh" class="secondary" type="button">Refresh</button></div>
+  <div id="notice" role="alert" hidden></div>
+  <div id="workspace"></div>
+  <noscript>JavaScript is required to use the RadiusServerKit WebUI.</noscript>
+</main>
+<template id="controller-template">
+  <section class="panel">
+    <div class="panel-heading"><h2>SSH target</h2><span class="tag" id="target-role"></span></div>
+    <div id="target" class="target"></div><p class="fingerprint" id="fingerprint"></p>
+    <p class="muted">Enroll or change a target in CMD with <code>radius.bat connect</code>. For the build host, add <code>--build-host</code>. Refresh after enrollment.</p>
+  </section>
+  <section class="panel">
+    <div class="panel-heading"><h2>Operation</h2></div>
+    <div class="form-grid">
+      <label>Action<select id="action"></select></label>
+      <label>sudo password <span class="muted">(optional)</span><input type="password" id="sudo" autocomplete="new-password" maxlength="1024"></label>
+    </div>
+    <p class="muted" id="password-note">Used once, not stored. Sent over loopback HTTP; browser extensions or local malware may read it. Decline browser password saving. Leave blank for sudo -n.</p>
+    <label class="check"><input type="checkbox" id="confirm"> I have reviewed the target and authorize this operation.</label>
+    <div class="actions"><button id="start" type="button" disabled>Run operation</button></div>
+  </section>
+  <section class="panel">
+    <div class="panel-heading"><h2>Operation output</h2><span class="tag" id="state" role="status">Connecting</span></div>
+    <pre id="output" aria-live="polite">No job has run.</pre>
+    <div class="actions output-actions"><button id="copy" class="secondary" type="button">Copy output</button></div>
+  </section>
+</template>
+<template id="server-template">
+  <section class="panel"><div class="panel-heading"><h2>Service health</h2></div><div class="grid" id="services"></div></section>
+  <section class="panel"><div class="panel-heading"><h2>Virtual lab capabilities</h2></div><div class="grid" id="tools"></div></section>
+  <section class="panel"><div class="panel-heading"><h2>Test runs</h2></div>
+    <div class="table-wrap"><table><thead><tr><th>Run ID</th><th>Mode</th><th>Status</th><th>Cases</th><th>Report</th></tr></thead><tbody id="runs"></tbody></table></div><div id="detail"></div>
+  </section>
+  <section class="panel"><div class="panel-heading"><h2>Current limitations</h2></div><ul id="limits"></ul></section>
+</template>
+<script id="rsk-config" type="application/json">__RSK_CONFIG__</script>
+<script>__RSK_SCRIPT__</script>
+</body>
+</html>

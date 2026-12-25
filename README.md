@@ -1,14 +1,13 @@
 # RadiusServerKit v0.2.0-alpha.1 Rust Edition
 
-**Source alpha, not production-ready.** This release migrates self-owned controller/service/test code to Rust and includes a native Slint desktop UI plus Axum local/Ubuntu WebUI. It uses OS OpenSSH, OpenSSL, FreeRADIUS, Nginx, MariaDB, hostapd, wpa_supplicant, nftables and Linux networking tools. No Python/Node.js application runtime. It builds and deploys on Windows and Ubuntu 24.04 x86_64; see VALIDATION.md for what has and has not been verified.
+**Source alpha, not production-ready.** This release migrates self-owned controller/service/test code to Rust and uses a single embedded HTML/CSS/JavaScript WebUI for Windows and Ubuntu, served by Axum. It uses OS OpenSSH, OpenSSL, FreeRADIUS, Nginx, MariaDB, hostapd, wpa_supplicant, nftables and Linux networking tools. No Python/Node.js application runtime. It builds and deploys on Windows and Ubuntu 24.04 x86_64; see VALIDATION.md for what has and has not been verified.
 
 **Supported platform (decided 2026-12-25): Ubuntu 24.04 x86_64 only, for both build and deployment.** Ubuntu 22.04 is deferred. 22.04 and ARM64 are not tested.
 
 ## Differences from original plan
-- Last UI selection inferred from the explicit start authorization: Slint + local HTML WebUI + CLI on Windows, HTML WebUI on Ubuntu.
+- UI decision B (2026-12-25): a single WebUI frontend, with Windows controller and Ubuntu read-only modes. CLI/BAT remain. Slint and radiusstudio.exe are removed.
 - OpenSSH / SFTP command adapter replaces planned russh in this source alpha, so first password entry happens in the terminal. No password argument, no plaintext storage. Native Rust SSH library may be added after real validation.
 - Build and deployment hosts have individual saved profiles; one Ubuntu 24.04 machine may serve both. Linux builds on the remote host, downloads binaries, verifies SHA-256.
-- Slint uses official standard widget library. Check Slint license obligations for distribution, and provide required attribution.
 - Existing Python alpha is preserved separately, not shipped as a runtime dependency. Do not update Python alpha in place with this release.
 
 ## Prerequisites
@@ -46,7 +45,7 @@ Enroll the deployment host:
 
 The first connection uses OpenSSH console prompt. A dedicated per-target Ed25519 key with restricted local file permissions is created; it is not encrypted at rest, protect the user storage. Host fingerprint verified each operation; no automatic acceptance or unrestricted sudo grants. No secrets in the project config, command line or reports.
 
-**sudo password.** In a terminal, a privileged command without flags prompts interactively (same as --interactive). The local WebUI and Studio have a masked password field, used once and not stored; empty means sudo -n. The WebUI sends it as plain text over 127.0.0.1. For trusted automation, `--sudo-password-stdin` reads it from piped input (close the pipe after writing); never put it on a command line. PowerShell:
+**sudo password.** In a terminal, a privileged command without flags prompts interactively (same as --interactive). The local WebUI has a masked password field, used once and not stored; empty means sudo -n. The WebUI sends it as plain text over 127.0.0.1. For trusted automation, `--sudo-password-stdin` reads it from piped input (close the pipe after writing); never put it on a command line. PowerShell:
 
     (Get-Credential -UserName ubuntu -Message sudo).GetNetworkCredential().Password | .\radius.bat lab-preflight --sudo-password-stdin
 
@@ -59,8 +58,9 @@ To rebuild both Windows and Linux after enrollment:
 Linux output: bin/linux/x86_64, rsk-server and rsk-helper plus Cargo.lock and manifest.json (schema 2). Build requires the committed Cargo.lock; manifest records hashes of the source snapshot, installer scripts and Linux artifacts. Rebuild after changes to those inputs; pre-schema-2 outputs must be rebuilt. Use `radius.bat verify-release` for offline checks before product packaging. This is consistency checking, not digital signing or Windows executable attestation.
 
 ## UI
-- open_studio.bat: native Slint desktop GUI using same Rust action core. Select an action, click Review target, then confirm/run; re-review after changing the target.
-- open_webui.bat: Axum Windows loopback HTTP localhost UI, operation jobs and output. The displayed build/deploy profile is bound to each request; refresh targets after re-enrollment. Enrollment remains CLI.
+- open_webui.bat: start the Windows controller WebUI on an ephemeral loopback port. Select an action, review the displayed build/deploy profile, confirm if required, and run. Refresh after re-enrollment; enrollment remains CLI.
+- open_studio.bat: compatibility wrapper calling open_webui.bat; no separate GUI executable. Do not run old radiusstudio.exe from earlier builds.
+- Both environments embed webui/index.html, styles.css and app.js through rsk-core::ui at compile time. There is no Node runtime or frontend build step. The mode and operation policy come from Rust, not from URL parameters. For development, run `node tests/test_local_target.js` (Node only); optional browser regression `node tests/test_ui_browser.js` requires Playwright and Chromium (set CHROMIUM if using a system browser). See docs/UI_UNIFICATION.md.
 - radius.bat tunnel: authenticated SSH tunnel from local 8443 to remote loopback HTTPS 443. Verify and trust server TLS certificate independently, then visit https://localhost:8443. Obtain initial admin password via authorized Ubuntu console command `sudo cat /etc/radiusserverkit/admin-initial-password`; set new password with `sudo htpasswd /etc/radiusserverkit/web.htpasswd admin`, remove initial password file. Do not skip certificate validation.
 - Ubuntu UI is read-only in this alpha, reporting services, capabilities, JSON reports; privileged operations via Windows SSH.
 

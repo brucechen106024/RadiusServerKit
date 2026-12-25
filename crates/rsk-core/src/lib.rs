@@ -12,6 +12,7 @@ use std::{
 
 mod process;
 mod sudo;
+pub mod ui;
 pub use process::capture_deadline;
 pub use sudo::{SudoAuth, SudoPassword};
 
@@ -216,6 +217,27 @@ pub enum Operation {
     Uninstall,
 }
 impl Operation {
+    pub const ALL: [Self; 18] = [
+        Self::Check,
+        Self::Status,
+        Self::BuildLinux,
+        Self::Deploy,
+        Self::Update,
+        Self::LabPreflight,
+        Self::LabSetup,
+        Self::LabDirect,
+        Self::LabWired,
+        Self::LabWiredKeep,
+        Self::LabWireless,
+        Self::Test,
+        Self::Report,
+        Self::Rollback,
+        Self::Repair,
+        Self::LabClean,
+        Self::Reset,
+        Self::Uninstall,
+    ];
+
     pub fn action(self) -> &'static str {
         match self {
             Self::Check => "check",

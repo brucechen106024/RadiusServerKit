@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rsk-core", "crates/rsk-ssh", "crates/rsk-deploy", "crates/rsk-lab", "crates/rsk-pki", "apps/radiusctl", "apps/rsk-server", "apps/rsk-helper", "apps/radiusstudio"]
+members = ["crates/rsk-core", "crates/rsk-ssh", "crates/rsk-deploy", "crates/rsk-lab", "crates/rsk-pki", "apps/radiusctl", "apps/rsk-server", "apps/rsk-helper"]
 default-members = ["crates/rsk-core", "crates/rsk-ssh", "crates/rsk-deploy", "crates/rsk-lab", "crates/rsk-pki", "apps/radiusctl", "apps/rsk-server", "apps/rsk-helper"]
 [workspace.package]
 version = "0.2.0-alpha.1"
@@ -15,7 +15,6 @@ rand = "0.8"
 clap = { version = "4", features = ["derive"] }
 axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync"] }
-slint = "1.9"
 rsk-core = { path = "crates/rsk-core" }
 rsk-ssh = { path = "crates/rsk-ssh" }
 rsk-deploy = { path = "crates/rsk-deploy" }

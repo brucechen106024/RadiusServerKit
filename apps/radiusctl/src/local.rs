@@ -13,7 +13,6 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-const HTML: &str = include_str!("../../../webui/local.html");
 #[derive(Clone)]
 struct App {
     token: String,
@@ -44,15 +43,16 @@ async fn index(State(app): State<App>, headers: HeaderMap) -> Response {
     if !same_host(&headers, &app) {
         return err(StatusCode::FORBIDDEN, "Invalid host");
     }
-    let profiles = json!({"deploy":load_profile(false).ok(),"build":load_profile(true).ok()});
-    let info = serde_json::to_string(&profiles)
-        .unwrap_or_else(|_| "null".into())
-        .replace('<', "\\u003c");
-    Html(
-        HTML.replace("__TOKEN__", &app.token)
-            .replace("__TARGET__", &info),
+    let html = rsk_core::ui::controller(
+        &app.token,
+        load_profile(false).ok(),
+        load_profile(true).ok(),
+    );
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Html(html),
     )
-    .into_response()
+        .into_response()
 }
 async fn status(State(app): State<App>, headers: HeaderMap) -> Response {
     if !authenticated(&headers, &app) {

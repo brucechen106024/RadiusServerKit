@@ -8,10 +8,9 @@ use axum::{
 };
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
-const HTML: &str = include_str!("../../../webui/server.html");
 const REPORTS: &str = "/var/lib/radiusserverkit/reports";
-async fn index() -> Html<&'static str> {
-    Html(HTML)
+async fn index() -> Html<String> {
+    Html(rsk_core::ui::server())
 }
 async fn status() -> Json<Value> {
     let values=tokio::task::spawn_blocking(||{

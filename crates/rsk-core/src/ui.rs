@@ -1,0 +1,94 @@
+//! Shared embedded WebUI. Only the controller receives a session token and target profiles.
+use crate::{Operation, Target, VERSION};
+use serde_json::{json, Value};
+
+const TEMPLATE: &str = include_str!("../../../webui/index.html");
+const STYLE: &str = include_str!("../../../webui/styles.css");
+const SCRIPT: &str = include_str!("../../../webui/app.js");
+
+fn render(config: Value) -> String {
+    // JSON embedded in an inert script element must not contain HTML tag delimiters.
+    let config = config.to_string().replace('<', "\\u003c");
+    TEMPLATE
+        .replace("__RSK_STYLE__", STYLE)
+        .replace("__RSK_SCRIPT__", SCRIPT)
+        .replace("__RSK_CONFIG__", &config)
+}
+
+fn controller_config(token: &str, deploy: Option<Target>, build: Option<Target>) -> Value {
+    let operations: Vec<_> = Operation::ALL
+        .iter()
+        .copied()
+        .map(|op| {
+            json!({
+                "action": op.action(),
+                "role": if op == Operation::BuildLinux { "build" } else { "deploy" },
+                "confirmation": op.needs_confirmation(),
+                "privileged": op.privileged(),
+            })
+        })
+        .collect();
+    json!({
+        "mode": "controller",
+        "version": VERSION,
+        "token": token,
+        "profiles": {"deploy": deploy, "build": build},
+        "operations": operations,
+    })
+}
+
+pub fn controller(token: &str, deploy: Option<Target>, build: Option<Target>) -> String {
+    render(controller_config(token, deploy, build))
+}
+
+pub fn server() -> String {
+    render(json!({"mode": "server", "version": VERSION}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operations_match_authoritative_policy() {
+        let data = controller_config("test", None, None);
+        let rows = data["operations"].as_array().unwrap();
+        assert_eq!(rows.len(), Operation::ALL.len());
+        let mut seen = std::collections::HashSet::new();
+        for row in rows {
+            let action = row["action"].as_str().unwrap();
+            assert!(seen.insert(action));
+            let op = Operation::parse(action).unwrap();
+            assert_eq!(row["confirmation"], json!(op.needs_confirmation()));
+            assert_eq!(row["privileged"], json!(op.privileged()));
+            assert_eq!(
+                row["role"],
+                json!(if op == Operation::BuildLinux {
+                    "build"
+                } else {
+                    "deploy"
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn embedded_config_cannot_end_script_and_server_has_no_credentials() {
+        let html = controller("</script><script>INJECTED</script>", None, None);
+        assert!(!html.contains("</script><script>INJECTED"));
+        assert!(html.contains("\\u003c/script>"));
+        let html = server();
+        let config = html
+            .split(r#"<script id="rsk-config" type="application/json">"#)
+            .nth(1)
+            .unwrap()
+            .split("</script>")
+            .next()
+            .unwrap();
+        let data: Value = serde_json::from_str(config).unwrap();
+        assert_eq!(data["mode"], "server");
+        assert!(data.get("token").is_none());
+        assert!(data.get("profiles").is_none());
+        assert!(data.get("operations").is_none());
+    }
+}
