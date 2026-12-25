@@ -41,14 +41,16 @@ report)
  lab-preflight|lab-direct|lab-wired|lab-wired-keep|lab-wireless) "$HELPER" "$action";;
  test)
    result=0; for mode in lab-direct lab-wired lab-wireless;do "$HELPER" "$mode" || result=1;done;exit "$result";;
- repair) freeradius -XC -d "$CONF/raddb";nginx -t -c "$CONF/nginx.conf";restart_checked;;
+ repair) freeradius -XC -d "$CONF/raddb";nginx -t -c "$CONF/nginx.conf";restart_checked;rm -f "$BASE/current/.unverified";;
  rollback)
   old="$(readlink -f "$BASE/previous")";current="$(readlink -f "$BASE/current")"
-  [[ "$old" == "$BASE/releases/"* && -x "$old/bin/rsk-helper" && "$old" != "$current" ]] || { echo "BLOCKED: compatible previous release unavailable";exit 2; }
+  [[ "$old" == "$BASE/releases/"* && -x "$old/bin/rsk-helper" && "$old" != "$current" && ! -e "$old/.unverified" ]] || { echo "BLOCKED: compatible previous release unavailable";exit 2; }
   freeradius -XC -d "$CONF/raddb"
   ln -sfn "$old" "$BASE/current"
   result=0; restart_checked || result=$?
-  if [[ $result == 0 ]]; then ln -sfn "$current" "$BASE/previous"
+  if [[ $result == 0 ]]; then
+   # Never offer a release that did not pass its checks as the next rollback target.
+   if [[ -e "$current/.unverified" ]]; then rm -f "$BASE/previous"; else ln -sfn "$current" "$BASE/previous"; fi
   else
    ln -sfn "$current" "$BASE/current"
    [[ $result != 2 ]] || UNITS=(rsk-web rsk-nginx) # Shared listener config: keep RADIUS off.

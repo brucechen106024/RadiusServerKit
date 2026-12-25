@@ -138,18 +138,25 @@ UNIT
 nginx -t -c "$CONF/nginx.conf"
 freeradius -XC -d "$CONF/raddb" >/dev/null
 old="$(readlink -f "$BASE/current" || true)"
+# A release that never passed its checks (failed first install, power loss) stays marked. The last
+# good release is then previous.
+if [[ -e "$old/.unverified" ]]; then
+    old="$(readlink -f "$BASE/previous" || true)"
+    if [[ -e "$old/.unverified" ]]; then old=""; fi
+fi
 has_old(){ [[ -n "$old" && -d "$old" && "$old" != "$BASE/current" ]]; }
 units=(rsk-radius rsk-web rsk-nginx)
 # Every failure exit after the switch goes back to the release that was running.
+installed=0 # $? is not reliable in an EXIT trap reached through a signal.
 on_exit(){
-    local rc=$?
-    if [[ $rc != 0 ]] && has_old; then
+    if [[ $installed != 1 ]] && has_old; then
         ln -sfn "$old" "$BASE/current"
         systemctl restart "${units[@]}" || true
     fi
     cleanup
 }
 trap on_exit EXIT
+touch "$release/.unverified"
 ln -sfn "$release" "$BASE/current"
 systemctl daemon-reload
 if ! systemctl enable --now rsk-radius rsk-web rsk-nginx || ! systemctl restart rsk-radius rsk-web rsk-nginx; then
@@ -168,7 +175,9 @@ if ss -H -lun | awk '{print $4}' | grep -E ':(1812|1813)$' | grep -Ev '^(127[.]0
     exit 1
 fi
 # previous is the rollback target, so it only moves once the new release has passed every check.
+rm -f "$release/.unverified"
 if has_old; then ln -sfn "$old" "$BASE/previous"; fi
+installed=1
 echo "Installation completed. Production RADIUS and HTTPS bind loopback only. Physical NAS, SQL integration and external HTTPS exposure require explicit configuration."
 echo "Read initial admin password using sudo cat /etc/radiusserverkit/admin-initial-password, then change with sudo htpasswd /etc/radiusserverkit/web.htpasswd admin"
 echo "SSH tunnel: ssh -L 8443:127.0.0.1:443 user@host; browse https://localhost:8443 after verifying certificate."
