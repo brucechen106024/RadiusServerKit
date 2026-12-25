@@ -9,25 +9,32 @@ use std::{
 
 /// On Windows always use the built-in OpenSSH client. A PATH lookup can pick another build (for
 /// example the one shipped with Git), which parses the quoted options differently.
-fn openssh(name: &str) -> Command {
+fn openssh(name: &str) -> Result<Command> {
     #[cfg(windows)]
-    {
-        if let Some(root) = std::env::var_os("SystemRoot") {
-            let path = PathBuf::from(root)
-                .join("System32")
-                .join("OpenSSH")
-                .join(format!("{name}.exe"));
-            if path.is_file() {
-                return Command::new(path);
-            }
-        }
-    }
-    Command::new(name)
+    return Ok(Command::new(system_openssh(
+        std::env::var_os("SystemRoot"),
+        name,
+    )?));
+    #[cfg(not(windows))]
+    Ok(Command::new(name))
+}
+#[cfg(windows)]
+fn system_openssh(root: Option<std::ffi::OsString>, name: &str) -> Result<PathBuf> {
+    root.map(|root| {
+        PathBuf::from(root)
+            .join("System32")
+            .join("OpenSSH")
+            .join(format!("{name}.exe"))
+    })
+    .filter(|path| path.is_file())
+    .ok_or_else(|| {
+        anyhow!("Windows {name}.exe not found in System32\\OpenSSH. Install the OpenSSH Client optional feature.")
+    })
 }
 /// True only when the file holds at least one key and every key has the expected fingerprint.
 fn pinned(known_hosts: &Path, fingerprint: &str) -> Result<bool> {
     let listed = capture(
-        openssh("ssh-keygen")
+        openssh("ssh-keygen")?
             .args(["-E", "sha256", "-lf"])
             .arg(known_hosts),
     )?
@@ -57,7 +64,7 @@ fn matching_keys(candidates: &str, target: &Target) -> Result<String> {
         }
         // ssh-keygen reads the candidate from stdin. The host field is reconstructed here.
         let fp = capture_input(
-            openssh("ssh-keygen").args(["-E", "sha256", "-lf", "-"]),
+            openssh("ssh-keygen")?.args(["-E", "sha256", "-lf", "-"]),
             format!("{line}\n").as_bytes(),
         )?;
         if fp.exit_code == 0
@@ -171,7 +178,7 @@ impl Ssh {
         if file.contains('"') {
             bail!("Unsupported state path");
         }
-        let mut cmd = openssh("ssh");
+        let mut cmd = openssh("ssh")?;
         cmd.arg("-F")
             .arg(config)
             .arg("-p")
@@ -196,7 +203,13 @@ impl Ssh {
         let ran = capture(cmd.arg("-T").arg(self.host()).arg("exit"));
         let keys = fs::read_to_string(&probe).unwrap_or_default();
         let _ = fs::remove_file(&probe);
-        ran?;
+        let ran = ran?;
+        if keys.trim().is_empty() {
+            bail!(
+                "Could not read the SSH host key; check the address, port and sshd: {}",
+                ran.stderr.trim()
+            );
+        }
         Ok(keys)
     }
     /// Match an out-of-band fingerprint. ssh-keyscan is never accepted merely because it returned a key.
@@ -207,7 +220,7 @@ impl Ssh {
             }
         } else {
             let result = capture(
-                openssh("ssh-keyscan")
+                openssh("ssh-keyscan")?
                     .arg("-T")
                     .arg("5")
                     .arg("-p")
@@ -226,7 +239,7 @@ impl Ssh {
         }
         if !self.key().exists() {
             capture(
-                openssh("ssh-keygen")
+                openssh("ssh-keygen")?
                     .args(["-t", "ed25519", "-N", "", "-C", "RadiusServerKit"])
                     .arg("-f")
                     .arg(self.key()),
@@ -262,7 +275,7 @@ impl Ssh {
         }
         let script = r#"umask 077; mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; touch "$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"; grep -Fqx -- "$1" "$HOME/.ssh/authorized_keys" || printf '%s\n' "$1" >> "$HOME/.ssh/authorized_keys""#;
         // First password is entered directly into OpenSSH's console prompt.
-        let mut cmd = openssh("ssh");
+        let mut cmd = openssh("ssh")?;
         self.options(&mut cmd, false, false)?;
         let status = cmd
             .arg("-T")
@@ -278,7 +291,7 @@ impl Ssh {
         Ok(())
     }
     pub fn exec(&self, args: &[&str], sudo: bool) -> Result<Outcome> {
-        let mut cmd = openssh("ssh");
+        let mut cmd = openssh("ssh")?;
         self.options(&mut cmd, false, true)?;
         let mut all = Vec::new();
         if sudo {
@@ -288,7 +301,7 @@ impl Ssh {
         capture(cmd.arg("-T").arg(self.host()).arg(remote_command(&all)))
     }
     pub fn exec_interactive(&self, args: &[&str], sudo: bool) -> Result<()> {
-        let mut cmd = openssh("ssh");
+        let mut cmd = openssh("ssh")?;
         self.options(&mut cmd, false, true)?;
         let mut all = Vec::new();
         if sudo {
@@ -322,7 +335,7 @@ impl Ssh {
         } else {
             format!("get {remote} \"{path}\"\n")
         };
-        let mut cmd = openssh("sftp");
+        let mut cmd = openssh("sftp")?;
         self.options(&mut cmd, true, true)?;
         capture_input(cmd.args(["-b", "-"]).arg(self.scp_host()), line.as_bytes())?
             .ensure("SFTP transfer")?;
@@ -352,7 +365,7 @@ impl Ssh {
         if local == 0 {
             bail!("Invalid port")
         }
-        let mut cmd = openssh("ssh");
+        let mut cmd = openssh("ssh")?;
         self.options(&mut cmd, false, true)?;
         let status = cmd
             .args([
@@ -398,6 +411,7 @@ mod pin_tests {
         let path = dir.join(name);
         capture(
             openssh("ssh-keygen")
+                .unwrap()
                 .args(["-t", "ed25519", "-N", "", "-C", "test", "-f"])
                 .arg(&path),
         )
@@ -407,6 +421,7 @@ mod pin_tests {
         let public = fs::read_to_string(path.with_extension("pub")).unwrap();
         let listed = capture(
             openssh("ssh-keygen")
+                .unwrap()
                 .args(["-E", "sha256", "-lf"])
                 .arg(path.with_extension("pub")),
         )
@@ -461,5 +476,39 @@ mod tests {
         ] {
             assert!(assert_remote_path(x).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn missing_system_openssh_is_an_error() {
+        let empty = std::env::temp_dir().join(format!("rsk-noopenssh-{}", std::process::id()));
+        let error = system_openssh(Some(empty.into()), "ssh").unwrap_err();
+        assert!(error.to_string().contains("OpenSSH Client"), "{error}");
+        assert!(system_openssh(None, "ssh").is_err());
+    }
+
+    #[test]
+    fn unreachable_host_is_not_reported_as_a_pin_mismatch() {
+        let dir = std::env::temp_dir().join(format!("rsk-probe-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // Nothing listens on port 1.
+        let ssh = Ssh {
+            target: Target {
+                host: "127.0.0.1".into(),
+                port: 1,
+                username: "nobody".into(),
+                fingerprint: format!("SHA256:{}", "A".repeat(43)),
+            },
+            dir: dir.clone(),
+        };
+        let result = ssh.probe_host_key();
+        let _ = fs::remove_dir_all(&dir);
+        let error = result.expect_err("no host key was read").to_string();
+        assert!(error.contains("Could not read the SSH host key"), "{error}");
     }
 }
