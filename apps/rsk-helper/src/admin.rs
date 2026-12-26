@@ -23,6 +23,10 @@ const LIMIT: Duration = Duration::from_secs(1800);
 const OUTPUT: usize = 64 * 1024;
 /// The most of a caller's text written to the audit record.
 const NAME: usize = 64;
+/// Connections answered at once; the only caller sends short requests one after another.
+const CONNECTIONS: usize = 4;
+/// For one whole request and its reply.
+const WAIT: Duration = Duration::from_secs(10);
 
 struct Current {
     job: Job,
@@ -81,6 +85,8 @@ impl Agent {
             record(&self.audit, from, action, "busy");
             return self.view(&current);
         }
+        // Written first: a restart or a hang must still leave a record.
+        record(&self.audit, from, action, "started");
         current.job = job(JobState::Running, Some(action), String::new());
         current.started = (self.now)();
         let (run, shared) = (self.run, self.current.clone());
@@ -127,13 +133,15 @@ fn lock(current: &Mutex<Current>) -> MutexGuard<'_, Current> {
     current.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// One line for one request. A record that cannot be written is reported, not fatal.
+/// One line per event: an accepted operation has one when it starts and one when it ends, a
+/// refused or busy request has one. A record that cannot be written is reported, not fatal.
 fn record(audit: &Path, from: &str, action: &str, result: &str) {
-    // No spaces or line breaks: the caller's text cannot add a field or a line.
+    // Printable ASCII without spaces: the caller's text cannot add a field or a line, or
+    // change how the record is displayed.
     let field = |text: &str| -> String {
         let kept: String = text
             .chars()
-            .filter(|c| !c.is_control() && !c.is_whitespace())
+            .filter(char::is_ascii_graphic)
             .take(NAME)
             .collect();
         if kept.is_empty() {
@@ -229,6 +237,86 @@ fn run_into_file(cmd: &mut Command) -> std::io::Result<(i32, String)> {
     ))
 }
 
+/// A stream whose reads and writes can be given a time limit.
+trait Connection: Read + Write + Send + 'static {
+    fn limit(&self, time: Duration) -> std::io::Result<()>;
+}
+#[cfg(test)]
+impl Connection for std::net::TcpStream {
+    fn limit(&self, time: Duration) -> std::io::Result<()> {
+        self.set_read_timeout(Some(time))?;
+        self.set_write_timeout(Some(time))
+    }
+}
+
+/// A connection with one deadline for everything on it: a stream's own limit is per read, which
+/// a caller sending byte by byte never reaches.
+struct Timed<C> {
+    stream: C,
+    end: Instant,
+}
+
+impl<C: Connection> Timed<C> {
+    fn limited(&mut self) -> std::io::Result<&mut C> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.limit(left)?;
+        Ok(&mut self.stream)
+    }
+}
+impl<C: Connection> Read for Timed<C> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.limited()?.read(buffer)
+    }
+}
+impl<C: Connection> Write for Timed<C> {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.limited()?.write(buffer)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+/// Answers each connection on its own thread, so that a slow caller does not hold up the
+/// others. At most `cap` are open at once; one more is closed straight away.
+fn serve_each<C: Connection>(
+    incoming: impl Iterator<Item = std::io::Result<C>>,
+    cap: usize,
+    deadline: Duration,
+    answer: impl Fn(&mut Timed<C>) -> anyhow::Result<()> + Send + Sync + 'static,
+) {
+    let answer = Arc::new(answer);
+    // Each thread holds a clone until it ends, so the count is the number open.
+    let open = Arc::new(());
+    for stream in incoming {
+        let served = stream.and_then(|stream| {
+            if Arc::strong_count(&open) > cap {
+                return Ok(());
+            }
+            let (answer, place) = (answer.clone(), open.clone());
+            let mut timed = Timed {
+                stream,
+                end: Instant::now() + deadline,
+            };
+            thread::Builder::new()
+                .spawn(move || {
+                    let _place = place;
+                    if let Err(error) = answer(&mut timed) {
+                        eprintln!("Request not answered: {error:#}");
+                    }
+                })
+                .map(drop)
+        });
+        if let Err(error) = served {
+            eprintln!("Connection not accepted: {error}");
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+}
+
 /// The uid and gid of the `/etc/passwd` entry with this name or uid.
 fn account(passwd: &str, key: &str) -> Option<(u32, u32)> {
     passwd.lines().find_map(|line| {
@@ -258,9 +346,20 @@ pub mod socket {
     };
 
     const AUDIT: &str = "/var/log/radiusserverkit-admin.log";
-    /// A request is far smaller; this and the time limit bound what a caller can hold.
+    /// A request is far smaller.
     const REQUEST: u64 = 4096;
-    const WAIT: Duration = Duration::from_secs(10);
+
+    impl Connection for UnixStream {
+        fn limit(&self, time: Duration) -> std::io::Result<()> {
+            self.set_read_timeout(Some(time))?;
+            self.set_write_timeout(Some(time))
+        }
+    }
+
+    /// How `listen` sets the socket's group.
+    pub fn change_owner(path: &Path, uid: Option<u32>, gid: Option<u32>) -> std::io::Result<()> {
+        chown(path, uid, gid)
+    }
 
     /// The uid of a local account, for the service's caller.
     pub fn uid_of(name: &str) -> Result<u32> {
@@ -271,54 +370,45 @@ pub mod socket {
 
     /// Serves the socket until the process is stopped.
     pub fn serve(socket: &Path, allowed_uid: u32) -> Result<()> {
-        let listener = listen(socket, allowed_uid)?;
+        let passwd = fs::read_to_string("/etc/passwd")?;
+        let listener = listen(socket, &passwd, allowed_uid, change_owner)?;
         let agent = Arc::new(Agent::new(manage, Instant::now, AUDIT.into()));
         accept(listener, allowed_uid, agent);
         Ok(())
     }
 
     /// A socket that only its owner and the allowed user's group can open.
-    pub fn listen(path: &Path, allowed_uid: u32) -> Result<UnixListener> {
-        let passwd = fs::read_to_string("/etc/passwd")?;
-        let (_, gid) = account(&passwd, &allowed_uid.to_string()).context("No such account")?;
+    pub fn listen(
+        path: &Path,
+        passwd: &str,
+        allowed_uid: u32,
+        change: fn(&Path, Option<u32>, Option<u32>) -> std::io::Result<()>,
+    ) -> Result<UnixListener> {
+        let (_, gid) = account(passwd, &allowed_uid.to_string()).context("No such account")?;
         // Left behind by a service that was stopped.
         match fs::remove_file(path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
         let listener = UnixListener::bind(path).context("Cannot open the management socket")?;
-        chown(path, None, Some(gid))?;
+        change(path, None, Some(gid))?;
         set_mode(path, 0o660)?;
         Ok(listener)
     }
 
     pub fn accept(listener: UnixListener, allowed_uid: u32, agent: Arc<Agent>) {
-        for stream in listener.incoming() {
-            let agent = agent.clone();
-            // One thread each, so that a slow caller does not hold up the others.
-            let answered = stream.and_then(|stream| {
-                thread::Builder::new().spawn(move || {
-                    if let Err(error) = answer(stream, allowed_uid, &agent) {
-                        eprintln!("Request not answered: {error:#}");
-                    }
-                })
-            });
-            if let Err(error) = answered {
-                eprintln!("Connection not accepted: {error}");
-                thread::sleep(Duration::from_secs(1));
-            }
-        }
+        serve_each(listener.incoming(), CONNECTIONS, WAIT, move |stream| {
+            answer(stream, allowed_uid, &agent)
+        });
     }
 
-    fn answer(mut stream: UnixStream, allowed_uid: u32, agent: &Agent) -> Result<()> {
+    fn answer(stream: &mut Timed<UnixStream>, allowed_uid: u32, agent: &Agent) -> Result<()> {
         // The file permissions already limit who connects; this does not depend on them.
-        if peer_uid(&stream)? != allowed_uid {
+        if peer_uid(&stream.stream)? != allowed_uid {
             anyhow::bail!("Caller is not the web service");
         }
-        stream.set_read_timeout(Some(WAIT))?;
-        stream.set_write_timeout(Some(WAIT))?;
         let mut line = String::new();
-        BufReader::new((&stream).take(REQUEST)).read_line(&mut line)?;
+        BufReader::new((&mut *stream).take(REQUEST)).read_line(&mut line)?;
         let request: AdminRequest = serde_json::from_str(&line).context("Unknown request")?;
         let mut reply = serde_json::to_vec(&agent.handle(request))?;
         reply.push(b'\n');
@@ -453,6 +543,12 @@ mod tests {
         let running = agent.handle(start("repair", "a"));
         assert_eq!(running.state, JobState::Running);
         assert_eq!(running.action.as_deref(), Some("repair"));
+        // Already recorded: a restart or a hang from here on leaves a trace.
+        let lines = audit(&dir);
+        assert!(
+            lines.len() == 1 && lines[0].ends_with("from=a action=repair result=started"),
+            "{lines:?}"
+        );
         assert_eq!(agent.handle(start("test", "b")), running);
         ELAPSED.set(1800);
         assert_eq!(agent.handle(AdminRequest::Status).state, JobState::Running);
@@ -466,10 +562,11 @@ mod tests {
         assert_eq!((job.state, job.output.as_str()), (JobState::Done, "done"));
         assert_eq!(CALLS.load(Ordering::SeqCst), 1);
         let lines = audit(&dir);
-        assert_eq!(lines.len(), 3, "{lines:?}");
-        assert!(lines[0].ends_with("from=b action=test result=busy"));
-        assert!(lines[1].ends_with("from=c action=rollback result=busy"));
-        assert!(lines[2].ends_with("from=a action=repair result=done exit=0"));
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines[0].ends_with("from=a action=repair result=started"));
+        assert!(lines[1].ends_with("from=b action=test result=busy"));
+        assert!(lines[2].ends_with("from=c action=rollback result=busy"));
+        assert!(lines[3].ends_with("from=a action=repair result=done exit=0"));
     }
     #[test]
     fn an_operation_that_panics_does_not_keep_the_service_busy() {
@@ -486,7 +583,7 @@ mod tests {
         assert!(!job.output.is_empty());
         agent.handle(start("repair", "a"));
         assert_eq!(finished(&agent).state, JobState::Done);
-        assert_eq!(audit(&dir).len(), 2);
+        assert_eq!(audit(&dir).len(), 4);
     }
     #[test]
     fn a_caller_cannot_forge_an_audit_line() {
@@ -496,17 +593,18 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let agent = agent(&dir, run);
         agent.handle(start(
-            "x\nresult=done",
+            "x\nresult=done\u{202e}\u{e9}\u{200b}",
             "192.0.2.7\r\n2000-01-01T00:00:00Z from=me\u{2028}",
         ));
         agent.handle(start("test", &"9".repeat(500)));
         finished(&agent);
         let lines = audit(&dir);
-        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines.len(), 3, "{lines:?}");
         assert!(lines[0].contains(
             " from=192.0.2.72000-01-01T00:00:00Zfrom=me action=xresult=done result=rejected"
         ));
         assert!(lines[1].len() < 150, "{}", lines[1]);
+        assert!(lines.iter().all(|line| line.is_ascii()), "{lines:?}");
         // Each line starts with the time it was written.
         assert!(lines.iter().all(|line| line.as_bytes()[10] == b'T'));
     }
@@ -568,16 +666,98 @@ mod tests {
         assert_eq!(capture(&mut cmd).0, 0);
     }
 
+    mod connections {
+        use super::*;
+        use std::{
+            io::{BufRead, BufReader, Read, Write},
+            net::{SocketAddr, TcpListener, TcpStream},
+            sync::mpsc::{channel, Receiver},
+        };
+
+        /// Echoes one line, and reports how each connection ended.
+        fn echo(cap: usize, deadline: Duration) -> (SocketAddr, Receiver<bool>) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let (send, ended) = channel();
+            let send = Mutex::new(send);
+            thread::spawn(move || {
+                serve_each(listener.incoming(), cap, deadline, move |stream| {
+                    let mut line = String::new();
+                    let read = BufReader::new(&mut *stream).read_line(&mut line);
+                    let _ = send.lock().unwrap().send(read.is_ok());
+                    read?;
+                    stream.write_all(line.as_bytes())?;
+                    Ok(())
+                })
+            });
+            (address, ended)
+        }
+        fn connect(address: SocketAddr) -> TcpStream {
+            let stream = TcpStream::connect(address).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            stream
+        }
+        /// Sends a line and returns what comes back; empty when the service closed instead.
+        fn ask(mut stream: TcpStream) -> String {
+            let _ = stream.write_all(b"hello\n");
+            let mut reply = String::new();
+            let _ = stream.read_to_string(&mut reply);
+            reply
+        }
+
+        #[test]
+        fn a_request_has_one_deadline_however_slowly_it_arrives() {
+            let (address, ended) = echo(2, Duration::from_millis(500));
+            let mut slow = connect(address);
+            let start = Instant::now();
+            // Each byte comes well within the limit; the request as a whole does not.
+            while start.elapsed() < Duration::from_secs(4) && slow.write_all(b"x").is_ok() {
+                thread::sleep(Duration::from_millis(100));
+                if let Ok(read) = ended.try_recv() {
+                    assert!(!read, "the request was never completed");
+                    assert!(start.elapsed() < Duration::from_secs(3));
+                    return;
+                }
+            }
+            panic!("a slow request was not cut off");
+        }
+        #[test]
+        fn a_stalled_client_does_not_block_another() {
+            let (address, _ended) = echo(2, Duration::from_secs(30));
+            let _stalled = connect(address);
+            let start = Instant::now();
+            assert_eq!(ask(connect(address)), "hello\n");
+            assert!(start.elapsed() < Duration::from_secs(5));
+        }
+        #[test]
+        fn connections_beyond_the_limit_are_closed_until_one_is_free() {
+            let (address, ended) = echo(2, Duration::from_secs(30));
+            let stalled = [connect(address), connect(address)];
+            let start = Instant::now();
+            assert_eq!(ask(connect(address)), "");
+            assert!(start.elapsed() < Duration::from_secs(5), "closed at once");
+            drop(stalled);
+            for _ in 0..2 {
+                ended.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            // The place is freed just after the connection ends.
+            let served = (0..100).any(|_| {
+                thread::sleep(Duration::from_millis(20));
+                ask(connect(address)) == "hello\n"
+            });
+            assert!(served);
+        }
+    }
+
     #[cfg(target_os = "linux")]
     mod over_the_socket {
         use super::*;
         use std::{
             io::{Read, Write},
-            os::unix::{
-                fs::{MetadataExt, PermissionsExt},
-                net::UnixStream,
-            },
-            path::Path,
+            os::unix::{fs::PermissionsExt, net::UnixStream},
+            path::{Path, PathBuf},
             sync::Arc,
         };
 
@@ -585,9 +765,20 @@ mod tests {
             // SAFETY: getuid has no preconditions.
             unsafe { libc::getuid() }
         }
+        fn gid() -> u32 {
+            // SAFETY: getgid has no preconditions.
+            unsafe { libc::getgid() }
+        }
+        /// An account file with only the user running the tests.
+        fn own_account() -> String {
+            format!("tester:x:{}:{}::/:/bin/false\n", uid(), gid())
+        }
+        fn listening(path: &Path) -> std::os::unix::net::UnixListener {
+            socket::listen(path, &own_account(), uid(), socket::change_owner).unwrap()
+        }
         fn served(dir: &TempDir, allowed: u32, run: fn(&str) -> (i32, String)) -> Arc<Agent> {
             let path = dir.path().join("admin.sock");
-            let listener = socket::listen(&path, uid()).unwrap();
+            let listener = listening(&path);
             let agent = Arc::new(agent(dir, run));
             let shared = agent.clone();
             thread::spawn(move || socket::accept(listener, allowed, shared));
@@ -642,16 +833,30 @@ mod tests {
             assert_eq!(CALLS.load(Ordering::SeqCst), 0);
         }
         #[test]
-        fn the_socket_is_for_its_owner_and_the_callers_group() {
+        fn the_socket_is_for_its_owner_and_group() {
             let dir = TempDir::new().unwrap();
             let path = dir.path().join("admin.sock");
             // What a stopped service left behind is replaced.
             fs::write(&path, "stale").unwrap();
-            let _listener = socket::listen(&path, uid()).unwrap();
+            let _listener = listening(&path);
             let meta = fs::metadata(&path).unwrap();
             assert_eq!(meta.permissions().mode() & 0o777, 0o660);
-            // SAFETY: getgid has no preconditions.
-            assert_eq!(meta.gid(), unsafe { libc::getgid() });
+        }
+        /// Changing to another group needs root, so the request for it is observed instead.
+        #[test]
+        fn the_socket_is_given_to_the_web_accounts_group() {
+            type Change = (PathBuf, Option<u32>, Option<u32>);
+            static ASKED: Mutex<Vec<Change>> = Mutex::new(Vec::new());
+            fn note(path: &Path, uid: Option<u32>, gid: Option<u32>) -> std::io::Result<()> {
+                ASKED.lock().unwrap().push((path.into(), uid, gid));
+                Ok(())
+            }
+            let passwd = "root:x:0:0::/:/bin/sh\nrskweb:x:998:997::/:/bin/false\n";
+            let (web, _) = account(passwd, "rskweb").unwrap();
+            let dir = TempDir::new().unwrap();
+            let path = dir.path().join("admin.sock");
+            let _listener = socket::listen(&path, passwd, web, note).unwrap();
+            assert_eq!(*ASKED.lock().unwrap(), [(path, None, Some(997))]);
         }
     }
 }
