@@ -124,6 +124,11 @@
 - `web.htpasswd` 現為 `root:www-data 640`，切到一般模式時要改成 `rskweb` 讀得到。
 - 伺服器只在啟動時讀模式：切到一般模式時，`rsk-web` 重啟完成後 nginx 才能拿掉 `auth_basic`。
 
+審查 Task 6 後補充：
+- 切換模式的退回要涵蓋 `install.sh` 寫下 `mode` 之後的每一步（套件、設定、`freeradius -XC`、啟用），任何失敗都回到原本的模式。
+- 已安裝（有 `managed`）且目前版本沒有 `scripts/lib/mode.sh` 時，沒有指定旗標就解析為 `developer`，避免舊版完成的安裝之後升級時自己對外開放。
+- `keep_key` 只在私鑰與目前憑證不相符時另存，避免每次換位址都多一份舊私鑰與警告。
+
 - [ ] 測試：兩種模式的 nginx 與單元內容；部署在啟用各步（啟動失敗、RADIUS 外露、信號中斷）失敗後，設定與模式回到原狀；首次安裝失敗時 nginx 停止；還原失敗時 nginx 停止；`rollback` 到不支援的版本：`RSK_FROM_WEB=1` → 拒絕且未切換，命令列 → 先寫開發者設定再切換；`status` 在一般模式列出 `rsk-admin`、憑證缺目前 IP 時 `WARNING:`；`uninstall` 移除 `rsk-admin`
 - [ ] `bash tests/shell/run.sh` 失敗 → 實作 → 全部通過 → commit
 
