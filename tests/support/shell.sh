@@ -40,3 +40,16 @@ points(){ [[ "$(readlink -f "$BASE/$1")" == "$(readlink -f "$2")" ]] || fail "$1
 # What the daemon listens on, as `ss -H -lun` prints it.
 listen(){ printf '%s\n' "$@" > "$TMP/listen"; ss(){ awk '{print "udp UNCONN 0 0 " $1}' "$TMP/listen" | awk '{print $2, $3, $4, $5}'; }; }
 sleep(){ :; }
+# A copy of install.sh that works under $TMP. The blocks named are the real ones and the others
+# empty; standard input stands in for the machine and is loaded after them all.
+install_copy(){
+    local block
+    src="$TMP/src"; fake_release "$src"
+    for block in "$ROOT"/scripts/lib/*.sh; do : > "$src/scripts/lib/${block##*/}"; done
+    for block; do cp "$ROOT/scripts/lib/$block.sh" "$src/scripts/lib/"; done
+    cat > "$src/stubs.sh"
+    sed -e '/EUID == 0/d' -e '/^CONF=/d' -e '/^SYSTEMD=/d' -e "s|/run/|$TMP/run/|g" \
+        -e '/^for block in/a . "$SRC/stubs.sh"' "$ROOT/scripts/install.sh" > "$TMP/install.sh"
+    ! grep -Eq '(^|[ =>])/(etc/(radiusserverkit|systemd)|opt|var|run)/' <(grep -Ev '^[[:space:]]*echo ' "$TMP/install.sh") || fail "a path of the real machine is left in the copy"
+}
+run_install(){ CONF="$CONF" BASE="$BASE" DATA="$DATA" SYSTEMD="$SYSTEMD" CALLS="$CALLS" TMP="$TMP" FAIL_AT="${FAIL_AT:-}" bash "$TMP/install.sh" "$src" "$@"; }

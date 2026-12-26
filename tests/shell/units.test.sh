@@ -1,7 +1,7 @@
 . "$(dirname "$0")/../support/shell.sh"
 lib units
-record nginx freeradius
-expect_status 0 write_units
+record nginx freeradius chown systemctl
+expect_status 0 write_units developer
 for unit in rsk-radius rsk-web rsk-nginx; do [[ -f "$SYSTEMD/$unit.service" ]] || fail "missing $unit"; done
 grep -q '^IPAddressDeny=any' "$SYSTEMD/rsk-radius.service" || fail "RADIUS not confined to loopback"
 grep -q '^User=rskweb' "$SYSTEMD/rsk-web.service" || fail "web service runs as the wrong user"

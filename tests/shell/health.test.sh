@@ -71,3 +71,19 @@ expect_status 0 restart_checked; says "0.0.0.0:40000"
 sockets 0.0.0.0:40000 dnsmasq 7
 expect_status 0 restart_checked
 ! grep -q WARNING "$TMP/out" || fail "warned about another process"
+
+# In general mode the management service counts too, and a certificate that no longer names this
+# machine is pointed out.
+lib cert
+rm -f "$BASE/current/.unverified" "$CONF/raddb/radiusd.conf"
+ADDRS=10.1.2.3
+ip(){ local a; for a in $ADDRS; do echo "2: ens33    inet $a/24 scope global ens33"; done; }
+systemctl(){ if [[ "${FAIL_SERVICE:-}" == "$2" ]]; then echo inactive; return 3; fi; echo active; }
+FAIL_SERVICE=rsk-admin; expect_status 0 show_status; ! grep -q rsk-admin "$TMP/out" || fail "developer mode has no management service"
+echo general > "$CONF/mode"
+expect_status 1 show_status; says "rsk-admin: inactive"; unset FAIL_SERVICE
+ensure_web_cert general "" >/dev/null 2>&1
+expect_status 0 show_status; says "rsk-admin: active"; says "Health: PASS"
+! grep -q WARNING "$TMP/out" || fail "warned about a complete certificate"
+ADDRS="10.1.2.3 192.168.7.8"
+expect_status 0 show_status; says "WARNING:.*192.168.7.8"

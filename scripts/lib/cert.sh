@@ -21,10 +21,13 @@ web_cert_missing(){
     done
     echo "${missing[*]}"
 }
-# A key that is already there may be someone's only copy: it goes aside under a new name.
+# A key that does not belong to the certificate may be someone's only copy: it goes aside under a
+# new name. The one that does is only ever replaced together with our own certificate.
 keep_key(){
-    local copy
+    local copy public
     [[ -s "$CONF/web.key" ]] || return 0
+    if public="$(openssl x509 -in "$CONF/web.pem" -noout -pubkey 2>/dev/null)" && [[ -n $public ]] &&
+        [[ $public == "$(openssl pkey -in "$CONF/web.key" -passin pass: -pubout 2>/dev/null)" ]]; then return 0; fi
     copy="$(mktemp "$CONF/web.key.kept.XXXXXX")" || return 1
     if ! cp "$CONF/web.key" "$copy"; then rm -f "$copy"; return 1; fi
     echo "WARNING: the web key that was there is kept as $copy" >&2
@@ -42,6 +45,14 @@ new_web_cert(){
     fi
     keep_key || { rm -f "$key" "$pem"; echo "FAIL: could not keep the old web key; nothing replaced" >&2; return 1; }
     chmod 600 "$key" && chmod 644 "$pem" && mv -f "$key" "$CONF/web.key" && mv -f "$pem" "$CONF/web.pem"
+}
+# For `status`: says which of this machine's addresses the certificate does not name.
+warn_web_cert(){
+    local list names missing
+    list="$(web_addresses "")" || return 0
+    mapfile -t names <<< "$list"
+    missing="$(web_cert_missing "${names[@]}")"
+    [[ -z $missing ]] || echo "WARNING: the web certificate does not name $missing, so browsers will warn there. Deploying again renews one made by this product." >&2
 }
 # $1 the mode, $2 the host. Makes the certificate if there is none. One of ours that lacks an
 # address is made again only in general mode, where browsers use those addresses.

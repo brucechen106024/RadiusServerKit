@@ -7,7 +7,7 @@ SRC="$(realpath "${1:?release directory required}")"
 asked_mode="${2:-}"; web_host="${3:-}"
 CONF=/etc/radiusserverkit; BASE=/opt/radiusserverkit; DATA=/var/lib/radiusserverkit
 SYSTEMD=/etc/systemd/system
-for block in apt health preflight packages stage mode cert config units activate; do . "$SRC/scripts/lib/$block.sh"; done
+for block in apt health preflight packages stage mode cert webstate config units activate; do . "$SRC/scripts/lib/$block.sh"; done
 . /etc/os-release
 check_platform "$ID" "$VERSION_ID" "$(uname -m)"
 check_release "$SRC"
@@ -27,12 +27,20 @@ chown freerad:freerad /run/freeradius
 install_release "$SRC" "$VER"
 ensure_web_cert "$mode" "$web_host"
 init_config
+# From here on a failure puts the web settings back. The page is closed while they change.
+save_web_state
+trap 'abort_switch; cleanup' EXIT
+close_web
 write_mode "$mode"
 # MariaDB installed but production SQL authorization not enabled in alpha. Bind default loopback.
 systemctl enable --now mariadb.service
-write_units
+write_units "$mode"
 freeradius -XC -d "$CONF/raddb" >/dev/null
 activate_release "$release"
-echo "Installation completed. Production RADIUS and HTTPS bind loopback only. Physical NAS, SQL integration and external HTTPS exposure require explicit configuration."
+if [[ $mode == general ]]; then
+ echo "Installation completed. HTTPS port 443 serves private networks and asks for the admin password; RADIUS binds loopback only. Physical NAS and SQL integration require explicit configuration."
+else
+ echo "Installation completed. Production RADIUS and HTTPS bind loopback only. Physical NAS, SQL integration and external HTTPS exposure require explicit configuration."
+fi
 echo "Read initial admin password using sudo cat /etc/radiusserverkit/admin-initial-password, then change with sudo htpasswd -B /etc/radiusserverkit/web.htpasswd admin"
-echo "SSH tunnel: ssh -L 8443:127.0.0.1:443 user@host; browse https://localhost:8443 after verifying certificate."
+[[ $mode == general ]] || echo "SSH tunnel: ssh -L 8443:127.0.0.1:443 user@host; browse https://localhost:8443 after verifying certificate."

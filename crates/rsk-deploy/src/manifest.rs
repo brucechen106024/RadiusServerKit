@@ -65,6 +65,7 @@ const REQUIRED: &[&str] = &[
     "scripts/lib/report.sh",
     "scripts/lib/stage.sh",
     "scripts/lib/units.sh",
+    "scripts/lib/webstate.sh",
 ];
 
 /// The files a release carries besides the binaries: VERSION and every script, with their hashes.

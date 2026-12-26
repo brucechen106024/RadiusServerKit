@@ -68,6 +68,10 @@ for f in $(kept); do [[ "$(stat -c %a "$f")" == 600 ]] || fail "kept key is read
 echo "third key" > "$key"; ADDRS="10.4.4.4"
 expect_status 0 ensure_web_cert general ""; says "WARNING:"
 holds "third key" || fail "key replaced without a copy"; pair
+# The key of the certificate being replaced is nobody's only copy: no more of them pile up.
+rm -f "$CONF"/web.key.kept*; ADDRS="10.5.5.5"
+expect_status 0 ensure_web_cert general ""; quiet; has IPAddress:10.5.5.5; pair
+[[ -z "$(kept)" ]] || fail "the key of our own certificate was kept again"
 # An empty certificate is no certificate, and nothing of anyone's.
 : > "$pem"; expect_status 0 ensure_web_cert developer ""; pair
 # A first run stopped between the two renames leaves a key alone; the next run finishes the job.

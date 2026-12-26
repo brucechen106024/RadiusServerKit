@@ -9,7 +9,7 @@ SYSTEMD=/etc/systemd/system
 UNITS=(rsk-radius rsk-web rsk-nginx)
 # Resolved once: `current` may be switched while this runs.
 LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib"
-for block in apt health report lab release; do . "$LIB/$block.sh"; done
+for block in apt health report lab mode cert units webstate release; do . "$LIB/$block.sh"; done
 action="${1:-status}"
 case "$action" in
 status) show_status ;;

@@ -1,5 +1,5 @@
 . "$(dirname "$0")/../support/shell.sh"
-lib health activate
+lib health webstate activate
 record systemctl
 cleanup(){ :; }
 two_releases

@@ -146,3 +146,7 @@ sudo python3 -c 'import fcntl,time; f=open("/var/lib/dpkg/lock-frontend","w"); f
 ## 不要在禁止服務啟動時排隊等鎖
 
 `policy-rc.d` 是全系統的。建立它之後用很長的 `DPkg::Lock::Timeout` 排隊，背景更新的服務這段時間都起不來。改成 `DPkg::Lock::Timeout=0`，鎖被佔用就移除 `policy-rc.d`、稍後重試（`scripts/lib/packages.sh`）。建立時用 `set -C`，避免覆蓋等待期間別人建立的檔案。
+
+## 切換模式時，舊行程還在用舊設定
+
+`systemctl enable --now` 不會重啟已在執行的服務。同時啟動 nginx 和網頁服務，會讓不驗密碼的新 nginx 設定接到仍在開發者模式的 `rsk-server`。先停 nginx、重啟網頁服務、確認未帶密碼得到 401，最後才啟動 nginx（`scripts/lib/health.sh` 的 `restart_units`；`rsk-nginx.service` 的 `ExecStartPre` 在開機時做同樣檢查）。

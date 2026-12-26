@@ -4,13 +4,18 @@ mode_known(){
     [[ $1 == general || $1 == developer ]] && return 0
     echo "BLOCKED: unknown mode '$1' (general or developer)" >&2; return 2
 }
-# Prints the mode to install: the one asked for ($1, may be empty), else the recorded one, else
-# `developer` for an installation from before there were modes, else `general`.
+# Whether the release in directory $1 checks the web password itself, as general mode needs.
+web_capable(){ [[ -f "$1/scripts/lib/mode.sh" ]]; }
+# Prints the mode to install: the one asked for ($1, may be empty); else `developer` when the
+# release an installation runs is from before there were modes; else the recorded one; else
+# `developer` for an installation without one, else `general`.
 # Call before init_config, which marks a new machine as installed.
 resolve_mode(){
     local mode="${1:-}"
     if [[ -z $mode ]]; then
-        if [[ -e "$CONF/mode" ]]; then
+        # A mode left by a failed attempt must not open a server that an older release completed.
+        if [[ -f "$CONF/managed" && -e "$BASE/current" ]] && ! web_capable "$BASE/current"; then mode=developer
+        elif [[ -e "$CONF/mode" ]]; then
             mode="$(cat "$CONF/mode")" || return 2
             # As the programs read it: surrounding blanks are not part of the name.
             mode="${mode#"${mode%%[![:space:]]*}"}"; mode="${mode%"${mode##*[![:space:]]}"}"
