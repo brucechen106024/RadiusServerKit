@@ -202,3 +202,8 @@ VM 還原到初始快照（沒有產品目錄與套件，只開 SSH，剛開機�
 - 成功步驟的輸出不保留，無法確認這次是否遇到套件鎖。密碼由管線提供，不是在主控台輸入。
 
 這次取代上一節「尚未驗收」中的 C3 首次安裝。仍未驗收：主控台手動輸入密碼、`--browser` 測試、只跑 `deploy` 的 C5 情境在快照上（先前以移除套件方式驗收）。
+
+## 2026-12-26 主控台輸入密碼與瀏覽器測試（`980a696` 之後的文件版本）
+
+- 使用者在 Windows 主控台執行 `provision.bat --confirm`，輸入一次 sudo 密碼，八個步驟完成，`Installed and tested.`。
+- `node tests/run.js --browser` 在 Windows 通過（Playwright 裝在版本庫外，使用系統的 Google Chrome）。
