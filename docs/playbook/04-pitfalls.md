@@ -132,3 +132,13 @@ sudo python3 -c 'import fcntl,time; f=open("/var/lib/dpkg/lock-frontend","w"); f
 ```
 
 要把測試機退回「安裝前」的套件狀態，先存 `dpkg-query -W -f='${Package}\n' | LC_ALL=C sort`，之後只移除多出來的套件。兩份清單都要用 `LC_ALL=C` 排序再比對，移除前先 `apt-get -s purge` 模擬。
+
+`DPkg::Lock::Timeout` 只管 dpkg 鎖；`apt-get update` 用的 `/var/lib/apt/lists/lock` 不受它控制，遇到佔用會直接失敗，要自己重試（`scripts/lib/apt.sh`）。
+
+## 「已安裝」不只一種狀態
+
+被 `apt-mark hold` 的套件，`dpkg-query` 的 `${Status}` 是 `hold ok installed`。只比對 `install ok installed` 會把它當成沒裝。比對 ` ok installed$`。
+
+## Codex 唯讀審查：指令全部被拒絕
+
+`codex exec --ignore-user-config` 會連 Windows 沙箱設定一起略過，結果每個指令都是 `Rejected`，但程序仍以 0 結束。補上 `-c 'windows.sandbox="elevated"'`（沿用使用者設定的值），並檢查輸出裡實際執行過指令。

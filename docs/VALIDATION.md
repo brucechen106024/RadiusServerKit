@@ -158,3 +158,14 @@ Do not represent project as fully complete until all claimed capabilities pass r
 - C5：以安裝前的套件清單移除所有新增套件（不是快照還原），套件集合與初始相同。只跑 `deploy`：裝了 freeradius、nginx、MariaDB、apache2-utils；沒有 hostapd、wpasupplicant、tshark、eapoltest（nftables、tcpdump、iputils-ping 是映像原有的）。四個服務 active/enabled，RADIUS 與 HTTPS 只聽 loopback，`test` 為 BLOCKED（exit 1）。
 - 之後 `lab-setup`、`test` 19 項 PASS，沒有升級既有套件；再部署沒有移除任何套件，`Health: PASS`。
 - 網頁：未登入與錯誤密碼 401，初始密碼 200，列出 4 份報告。
+
+## 2026-12-26 獨立審查後的修正（`c0e693c`，測試 VM）
+
+Codex 審查 `0dc89d1`，C1–C5 均判為部分達成。指出的缺陷中，下列已修正：保留版本（hold）的套件被當成未安裝；等套件鎖期間禁止啟動服務；`apt-get update` 不等清單鎖；重新部署停用非本次安裝的 `nginx`／`freeradius`；SSH 斷線時刪掉遠端暫存目錄；`provision` 丟掉警告、早期失敗沒有摘要；`check`、`lab-preflight` 缺少需要的工具仍成功；遠端網頁把讀不到的報告顯示為沒有報告。
+
+- 自動測試：Windows 與 VM 的 Rust 測試各 182 項、shell 區塊 12 個、管理指令分派通過。22 個刻意拿掉的修改都讓測試失敗。
+- 部署後 `Health: PASS`，認證測試 19 項 PASS，`lab-preflight` exit 0。
+- 實機重現：使用者啟用且 hold 的 `hostapd` 在 `lab-setup` 後仍啟用；套件清單鎖住 40 秒仍完成；移走 `nft` 時 `lab-preflight` exit 2；移走報告目錄時 `/api/reports` 回 500、`report` exit 2；使用者啟用的 `nginx` 在 `provision` 後仍啟用；`provision` 顯示 proxy 警告。
+- 行為改變：只做 `deploy`、沒跑 `lab-setup` 的主機，`lab-preflight` 現在回傳非零。
+- 未驗證：首次安裝路徑沒有從快照重跑；安裝中途真的斷線；`--browser`（本機沒有 Playwright）；主控台手動輸入密碼；這次修正尚未再次獨立審查。
+- 未處理：`nginx.conf` 每次部署覆寫（產品自己的設定）；註冊登入沒有時限（等人輸入密碼）；proxy 檢查查詢失敗時不出聲；單一損壞的報告檔會略過。
