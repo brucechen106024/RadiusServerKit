@@ -224,11 +224,12 @@ mod tests {
             stderr: String::new(),
         })
     }
-    thread_local! {
-        static SAID: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
+    /// What went to stderr. It is logged with the other calls, so the order with stdout shows.
     fn said() -> Vec<String> {
-        SAID.with(|said| said.borrow().clone())
+        calls()
+            .iter()
+            .filter_map(|call| call.strip_prefix("say ").map(String::from))
+            .collect()
     }
     fn backend() -> Backend {
         Backend {
@@ -242,7 +243,7 @@ mod tests {
                 Ok(())
             },
             prompt: || SudoPassword::new(b"typed".to_vec()),
-            say: |line| SAID.with(|said| said.borrow_mut().push(line.into())),
+            say: |line| log(format!("say {line}")),
             execute: |_, op, _, confirm, auth, mode| {
                 let auth = match auth {
                     SudoAuth::Password(p) => String::from_utf8_lossy(&p.line()).trim().to_string(),
@@ -295,7 +296,7 @@ mod tests {
     /// The calls of a console run without what it printed.
     fn reached() -> Vec<String> {
         let mut calls = calls();
-        calls.retain(|call| !call.starts_with("print "));
+        calls.retain(|call| !call.starts_with("print ") && !call.starts_with("say "));
         calls
     }
     fn provision(backend: Backend) -> Result<u8> {
@@ -447,19 +448,34 @@ mod tests {
         );
     }
     #[test]
-    fn the_console_prints_the_result_of_a_step_that_exits_nonzero() {
+    fn the_console_shows_a_failing_step_its_warnings_then_the_result_then_where_it_stopped() {
+        fn failed() -> Result<Outcome> {
+            Ok(Outcome {
+                stderr: "WARNING: half done\n".into(),
+                ..outcome(2)?
+            })
+        }
         let failing = Backend {
-            execute: |_, op, _, _, _, _| outcome(i32::from(op == Operation::Check) * 2),
+            execute: |_, op, _, _, _, _| match op {
+                Operation::Check => failed(),
+                _ => outcome(0),
+            },
             ..backend()
         };
         assert_eq!(provision(failing).unwrap(), 1);
-        let result = serde_json::to_string_pretty(&outcome(2).unwrap()).unwrap();
-        let printed = calls();
+        let result = serde_json::to_string_pretty(&failed().unwrap()).unwrap();
+        let mut shown = calls();
+        shown.retain(|call| call.starts_with("print ") || call.starts_with("say "));
         assert_eq!(
-            printed[printed.len() - 2..],
-            ["print == check".to_string(), format!("print {result}")]
+            shown,
+            [
+                "print == enroll".to_string(),
+                "print == check".to_string(),
+                "say WARNING: half done".to_string(),
+                format!("print {result}"),
+                format!("say {} Exit code 2.", stopped(0)),
+            ]
         );
-        assert_eq!(said(), [format!("{} Exit code 2.", stopped(0))]);
     }
 
     #[test]
