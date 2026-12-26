@@ -5,6 +5,7 @@ use clap::Parser;
 use rsk_core::{
     load_profile, load_target, Mode, Operation, Outcome, SudoAuth, SudoPassword, Target,
 };
+use rsk_deploy::WebAccess;
 use rsk_ssh::Ssh;
 use std::{
     ffi::OsString,
@@ -94,6 +95,14 @@ struct Backend {
     welcome: fn(Target, &SudoAuth, bool, bool) -> Result<Vec<String>>,
     /// Prints on standard output, the only place the initial web password may go.
     show: fn(&str),
+    /// Enrolls the deployment target, answering its login with the sudo password.
+    enroll_password: fn(Target, &SudoAuth) -> Result<()>,
+    /// How the web page is reached; the flag says whether this was the first installation.
+    #[allow(dead_code)] // Read by the local web page.
+    access: fn(Target, &SudoAuth, bool) -> Result<WebAccess>,
+    /// The host key a server offers, before it is trusted.
+    #[allow(dead_code)] // Read by the local web page.
+    fingerprint: fn(&str, &str, u16) -> Result<String>,
 }
 const BACKEND: Backend = Backend {
     profile: load_profile,
@@ -108,6 +117,16 @@ const BACKEND: Backend = Backend {
         rsk_deploy::welcome(&Ssh::new(target)?, auth, &host, first, terminal)
     },
     show: |line| println!("{line}"),
+    enroll_password: |target, auth| match auth {
+        SudoAuth::Password(password) => Ssh::new(target)?.enroll_with_password(false, password),
+        _ => bail!("Enrolling without a terminal needs the password"),
+    },
+    access: |target, auth, first| {
+        let host = target.host.clone();
+        // The web page shows the password itself, so it may always be revealed to it.
+        rsk_deploy::web_access(&Ssh::new(target)?, auth, &host, first, true)
+    },
+    fingerprint: rsk_ssh::offered_fingerprint,
 };
 
 /// What to say when OpenSSH runs this program to ask for a password, its prompt being the first
@@ -269,13 +288,14 @@ async fn run_with(
                     stdin,
                 )?
             };
-            provision::run(
+            provision::on_console(
                 backend,
                 &cli.project,
                 target,
                 auth,
                 mode,
                 stdout_is_terminal,
+                &mut |line| println!("{line}"),
             )
         }
         "webui" => {
@@ -459,6 +479,21 @@ mod tests {
         }
     }
 
+    /// Nothing here may reach a server; a test replaces what it expects to be called.
+    const OFFLINE: Backend = Backend {
+        profile: PROFILES,
+        verify: |_| panic!("nothing may be verified"),
+        enroll: |_| panic!("nothing may be enrolled"),
+        prompt: || panic!("nothing may be asked"),
+        say: |_| panic!("nothing to say"),
+        execute: NEVER,
+        first_install: |_| panic!("nothing may be looked at"),
+        welcome: |_, _, _, _| panic!("nothing to welcome"),
+        show: |_| panic!("nothing to show"),
+        enroll_password: |_, _| panic!("the command line enrolls on the terminal"),
+        access: |_, _, _| panic!("only the web page asks how the page is reached"),
+        fingerprint: |_, _, _| panic!("the command line is given the fingerprint"),
+    };
     const PROFILES: fn(bool) -> Result<Target> = |build| {
         let mut target = rsk_core::testing::target();
         if build {
@@ -488,6 +523,7 @@ mod tests {
                 Ok(vec!["the address".into()])
             },
             show: |line| log(format!("show {line}")),
+            ..OFFLINE
         };
         run_with(cli, backend, MustNotRead, TERMINAL.get(), TERMINAL.get()).await
     }
@@ -563,7 +599,7 @@ mod tests {
             welcome: |_, _, first, _| bail!("unreachable {first}"),
             say: |line| log(line.into()),
             show: |_| panic!("nothing to show"),
-            ..BACKEND
+            ..OFFLINE
         };
         let cli = Cli::try_parse_from(["radiusctl", "deploy", "--confirm"]).unwrap();
         let code = run_with(cli, backend, MustNotRead, true, true).await;
@@ -666,6 +702,7 @@ mod tests {
                 Ok(vec!["the address".into()])
             },
             show: |line| log(format!("show {line}")),
+            ..OFFLINE
         };
         let cli = Cli::try_parse_from(["radiusctl", action, "--confirm"]).unwrap();
         let run = run_with(
@@ -757,8 +794,7 @@ mod tests {
             enroll: |target| bail!("enroll {} {}", target.host, target.username),
             prompt: || bail!("asked"),
             say: |_| (),
-            execute: NEVER,
-            ..BACKEND
+            ..OFFLINE
         };
         let cli = Cli::try_parse_from(["radiusctl", "provision"].iter().chain(args)).unwrap();
         match run_with(cli, backend, stdin, terminal, terminal).await {
@@ -821,6 +857,7 @@ mod tests {
             first_install: |_| Ok(false),
             welcome: |_, _, _, _| Ok(Vec::new()),
             show: |_| (),
+            ..OFFLINE
         };
         let cli = Cli::try_parse_from(["radiusctl", "provision", "--confirm"]).unwrap();
         let error = run_with(cli, backend, MustNotRead, true, true)
@@ -848,6 +885,7 @@ mod tests {
             first_install: |_| Ok(false),
             welcome: |_, _, _, _| Ok(Vec::new()),
             show: |_| (),
+            ..OFFLINE
         };
         let args = ["radiusctl", "provision", "--confirm", "--general"];
         let cli = Cli::try_parse_from(args).unwrap();

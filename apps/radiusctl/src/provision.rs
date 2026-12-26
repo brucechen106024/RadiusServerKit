@@ -45,14 +45,42 @@ fn warnings(result: &Outcome) -> impl Iterator<Item = &str> {
         .filter(|line| line.starts_with("WARNING:"))
 }
 
+/// What a run reports as it goes; the command line and the web page each present it themselves.
+pub(crate) enum Event<'a> {
+    /// A step is starting. "verify" comes first and is only shown by the web page.
+    Step(&'a str),
+    /// A warning printed by a step.
+    Warning(&'a str),
+    /// A step exited nonzero, which ends the run.
+    Failed {
+        result: &'a Outcome,
+        summary: &'a str,
+    },
+    /// The deployment succeeded; reported even when a later step did not.
+    Installed { first: bool, auth: &'a SudoAuth },
+    /// Every step succeeded.
+    Done,
+}
+
+/// How the SSH login that enrolls the key is answered.
+pub(crate) enum Login {
+    /// OpenSSH asks on the terminal.
+    Console,
+    /// With the sudo password, for a caller that has no terminal.
+    #[cfg_attr(not(test), allow(dead_code))] // Made by the local web page.
+    Password,
+}
+
 pub(crate) fn run(
     backend: Backend,
     project: &Path,
     target: Target,
     auth: SudoAuth,
     mode: Option<Mode>,
-    terminal: bool,
+    login: Login,
+    report: &mut dyn FnMut(Event),
 ) -> Result<u8> {
+    report(Event::Step("verify"));
     // Before anything on the host changes: a stale build would only fail at the deployment.
     (backend.verify)(project).with_context(|| {
         let rest: Vec<_> = STEPS.iter().map(|op| op.action()).collect();
@@ -61,12 +89,69 @@ pub(crate) fn run(
             rest.join(", ")
         )
     })?;
-    println!("== enroll");
-    (backend.enroll)(target.clone()).with_context(|| halted(&[], "enroll", &STEPS))?;
+    report(Event::Step("enroll"));
+    match login {
+        Login::Console => (backend.enroll)(target.clone()),
+        Login::Password => (backend.enroll_password)(target.clone(), &auth),
+    }
+    .with_context(|| halted(&[], "enroll", &STEPS))?;
     let mut installed = None;
-    let result = steps(backend, project, &target, &auth, mode, &mut installed);
+    let result = steps(
+        backend,
+        project,
+        &target,
+        &auth,
+        mode,
+        &mut installed,
+        report,
+    );
     // Also when a later step failed: the next run is no longer a first installation.
     if let Some(first) = installed {
+        report(Event::Installed { first, auth: &auth });
+    }
+    if matches!(result, Ok(0)) {
+        report(Event::Done);
+    }
+    result
+}
+
+/// `run` as the command line presents it: step names and results go to `print`, and the web
+/// address follows once the run has ended.
+pub(crate) fn on_console(
+    backend: Backend,
+    project: &Path,
+    target: Target,
+    auth: SudoAuth,
+    mode: Option<Mode>,
+    terminal: bool,
+    print: &mut dyn FnMut(&str),
+) -> Result<u8> {
+    let mut installed = None;
+    let result = run(
+        backend,
+        project,
+        target.clone(),
+        auth,
+        mode,
+        Login::Console,
+        &mut |event| match event {
+            Event::Step("verify") => {}
+            Event::Step(name) => print(&format!("== {name}")),
+            Event::Warning(line) => (backend.say)(line),
+            Event::Failed { result, summary } => {
+                // Numbers and strings only: serializing cannot fail.
+                if let Ok(json) = serde_json::to_string_pretty(result) {
+                    print(&json);
+                }
+                (backend.say)(summary);
+            }
+            Event::Installed { first, auth } => {
+                installed = Some((first, auth.for_step(Operation::Deploy)));
+            }
+            Event::Done => print("Installed and tested."),
+        },
+    );
+    if let Some((first, auth)) = installed {
         announce(backend, target, &auth, first, terminal);
     }
     result
@@ -80,10 +165,11 @@ fn steps(
     auth: &SudoAuth,
     mode: Option<Mode>,
     installed: &mut Option<bool>,
+    report: &mut dyn FnMut(Event),
 ) -> Result<u8> {
     let mut first = false;
     for (at, op) in STEPS.into_iter().enumerate() {
-        println!("== {}", op.action());
+        report(Event::Step(op.action()));
         if op == Operation::Deploy {
             // Not knowing only means that the password is not shown.
             first = (backend.first_install)(target.clone()).unwrap_or(false);
@@ -95,16 +181,17 @@ fn steps(
             *installed = Some(first);
         }
         for line in warnings(&result) {
-            (backend.say)(line);
+            report(Event::Warning(line));
         }
         if result.exit_code != 0 {
-            println!("{}", serde_json::to_string_pretty(&result)?);
             let summary = format!("{} Exit code {}.", stopped(at), result.exit_code);
-            (backend.say)(&summary);
+            report(Event::Failed {
+                result: &result,
+                summary: &summary,
+            });
             return Ok(1);
         }
     }
-    println!("Installed and tested.");
     Ok(0)
 }
 
@@ -173,27 +260,202 @@ mod tests {
                 Ok(vec!["the address".into()])
             },
             show: |line| log(format!("show {line}")),
+            enroll_password: |target, auth| {
+                let auth = match auth {
+                    SudoAuth::Password(p) => String::from_utf8_lossy(&p.line()).trim().to_string(),
+                    _ => "no password".into(),
+                };
+                log(format!("enroll_password {} {auth}", target.host));
+                Ok(())
+            },
+            access: |_, _, _| panic!("provision itself does not ask how the page is reached"),
+            fingerprint: |_, _, _| panic!("provision is given the fingerprint"),
         }
     }
     fn password() -> SudoAuth {
         SudoAuth::Password(SudoPassword::new(b"pw".to_vec()).unwrap())
     }
+    fn console(backend: Backend, mode: Option<Mode>, terminal: bool) -> Result<u8> {
+        on_console(
+            backend,
+            Path::new("kit"),
+            rsk_core::testing::target(),
+            password(),
+            mode,
+            terminal,
+            &mut |line| log(format!("print {line}")),
+        )
+    }
+    /// The calls of a console run without what it printed.
+    fn reached() -> Vec<String> {
+        let mut calls = calls();
+        calls.retain(|call| !call.starts_with("print "));
+        calls
+    }
     fn provision(backend: Backend) -> Result<u8> {
+        console(backend, None, true)
+    }
+    /// What a run reports, in order with what it calls.
+    fn events(backend: Backend, login: Login) -> Result<u8> {
         run(
             backend,
             Path::new("kit"),
             rsk_core::testing::target(),
             password(),
             None,
-            true,
+            login,
+            &mut |event| {
+                log(match event {
+                    Event::Step(name) => format!("step {name}"),
+                    Event::Warning(line) => format!("warning {line}"),
+                    Event::Failed { result, summary } => {
+                        format!("failed {} {summary}", result.exit_code)
+                    }
+                    Event::Installed { first, auth } => {
+                        let auth = matches!(auth, SudoAuth::Password(_));
+                        format!("installed {first} {auth}")
+                    }
+                    Event::Done => "done".into(),
+                })
+            },
         )
+    }
+    /// Only what was reported.
+    fn reported() -> Vec<String> {
+        let kinds = ["step ", "warning ", "failed ", "installed ", "done"];
+        let mut calls = calls();
+        calls.retain(|call| kinds.iter().any(|kind| call.starts_with(kind)));
+        calls
+    }
+    const EVERY_STEP: [&str; 9] = [
+        "step verify",
+        "step enroll",
+        "step check",
+        "step deploy",
+        "step status",
+        "step lab-setup",
+        "step lab-preflight",
+        "step test",
+        "step status",
+    ];
+
+    #[test]
+    fn each_step_is_reported_then_the_installation_and_the_end() {
+        assert_eq!(events(backend(), Login::Console).unwrap(), 0);
+        let expected: Vec<_> = EVERY_STEP
+            .into_iter()
+            .chain(["installed true true", "done"])
+            .collect();
+        assert_eq!(reported(), expected);
+        // Each step is named before it starts.
+        assert_eq!(
+            calls()[..4],
+            [
+                "step verify",
+                "verify kit",
+                "step enroll",
+                "enroll 192.0.2.1"
+            ]
+        );
+    }
+    #[test]
+    fn a_step_failing_after_the_deployment_still_reports_the_installation() {
+        let exits = Backend {
+            execute: |_, op, _, _, _, _| {
+                let mut out = outcome(i32::from(op == Operation::LabSetup) * 3)?;
+                if op == Operation::LabSetup {
+                    out.stderr = "WARNING: half done\n".into();
+                }
+                Ok(out)
+            },
+            ..backend()
+        };
+        assert_eq!(events(exits, Login::Console).unwrap(), 1);
+        let summary = format!("failed 3 {} Exit code 3.", stopped(3));
+        let expected: Vec<_> = EVERY_STEP[..6]
+            .iter()
+            .copied()
+            .chain([
+                "warning WARNING: half done",
+                &summary,
+                "installed true true",
+            ])
+            .collect();
+        assert_eq!(reported(), expected);
+
+        CALLS.with(|calls| calls.borrow_mut().clear());
+        let lost = Backend {
+            execute: |_, op, _, _, _, _| match op {
+                Operation::LabSetup => bail!("lost"),
+                _ => outcome(0),
+            },
+            ..backend()
+        };
+        assert!(events(lost, Login::Console).is_err());
+        assert_eq!(
+            reported()[reported().len() - 2..],
+            ["step lab-setup", "installed true true"]
+        );
+    }
+    #[test]
+    fn a_password_login_enrolls_with_the_password() {
+        assert_eq!(events(backend(), Login::Password).unwrap(), 0);
+        let enrolled: Vec<_> = calls()
+            .into_iter()
+            .filter(|call| call.starts_with("enroll"))
+            .collect();
+        assert_eq!(enrolled, ["enroll_password 192.0.2.1 pw"]);
+        CALLS.with(|calls| calls.borrow_mut().clear());
+        let refused = Backend {
+            enroll_password: |_, _| bail!("login failed"),
+            ..backend()
+        };
+        let error = format!("{:#}", events(refused, Login::Password).unwrap_err());
+        assert!(error.starts_with("Stopped at enroll."), "{error}");
+        assert_eq!(reported(), ["step verify", "step enroll"]);
+    }
+    #[test]
+    fn the_console_prints_the_steps_then_the_end_then_the_address() {
+        assert_eq!(provision(backend()).unwrap(), 0);
+        let mut printed = calls();
+        printed.retain(|call| call.starts_with("print ") || call.starts_with("show "));
+        assert_eq!(
+            printed,
+            [
+                "print == enroll",
+                "print == check",
+                "print == deploy",
+                "print == status",
+                "print == lab-setup",
+                "print == lab-preflight",
+                "print == test",
+                "print == status",
+                "print Installed and tested.",
+                "show the address",
+            ]
+        );
+    }
+    #[test]
+    fn the_console_prints_the_result_of_a_step_that_exits_nonzero() {
+        let failing = Backend {
+            execute: |_, op, _, _, _, _| outcome(i32::from(op == Operation::Check) * 2),
+            ..backend()
+        };
+        assert_eq!(provision(failing).unwrap(), 1);
+        let result = serde_json::to_string_pretty(&outcome(2).unwrap()).unwrap();
+        let printed = calls();
+        assert_eq!(
+            printed[printed.len() - 2..],
+            ["print == check".to_string(), format!("print {result}")]
+        );
+        assert_eq!(said(), [format!("{} Exit code 2.", stopped(0))]);
     }
 
     #[test]
     fn it_verifies_enrolls_deploys_and_tests_with_one_password() {
         assert_eq!(provision(backend()).unwrap(), 0);
         assert_eq!(
-            calls(),
+            reached(),
             [
                 "verify kit",
                 "enroll 192.0.2.1",
@@ -212,9 +474,7 @@ mod tests {
     }
     #[test]
     fn only_the_deployment_is_told_the_mode() {
-        let target = rsk_core::testing::target();
-        let mode = Some(Mode::Developer);
-        run(backend(), Path::new("kit"), target, password(), mode, false).unwrap();
+        console(backend(), Some(Mode::Developer), false).unwrap();
         let told: Vec<_> = calls()
             .into_iter()
             .filter(|call| call.ends_with(" developer"))
@@ -232,7 +492,7 @@ mod tests {
         };
         assert_eq!(provision(failing).unwrap(), 1);
         // Nothing was installed, so there is nothing to say about it.
-        assert_eq!(calls()[2..], ["check", "first_install", "deploy"]);
+        assert_eq!(reached()[2..], ["check", "first_install", "deploy"]);
     }
     #[test]
     fn the_address_is_told_even_when_a_step_after_the_deployment_fails() {
@@ -252,7 +512,7 @@ mod tests {
             CALLS.with(|calls| calls.borrow_mut().clear());
             assert_ne!(provision(stopped).ok(), Some(0));
             assert_eq!(
-                calls()[calls().len() - 2..],
+                reached()[reached().len() - 2..],
                 ["welcome 192.0.2.1 true true pw", "show the address"]
             );
         }
@@ -265,7 +525,7 @@ mod tests {
         let failing = Backend {
             execute: |_, op, _, _, _, _| {
                 log(op.action().into());
-                outcome(i32::from(calls().len() == FAIL_AT.get() + 3))
+                outcome(i32::from(reached().len() == FAIL_AT.get() + 3))
             },
             first_install: |_| Ok(false),
             welcome: |_, _, _, _| Ok(Vec::new()),
@@ -276,7 +536,7 @@ mod tests {
             FAIL_AT.set(at);
             assert_eq!(provision(Backend { ..failing }).unwrap(), 1);
             // verify and enroll come first.
-            assert_eq!(calls().len(), at + 3, "{at}: {:?}", calls());
+            assert_eq!(reached().len(), at + 3, "{at}: {:?}", calls());
         }
     }
     #[test]

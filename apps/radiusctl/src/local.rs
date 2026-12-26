@@ -214,6 +214,9 @@ mod tests {
         first_install: |_| panic!("the web page does not look for a first installation"),
         welcome: |_, _, _, _| panic!("the web page shows no welcome"),
         show: |_| panic!("the web page shows nothing"),
+        enroll_password: |_, _| panic!("the web UI does not enroll"),
+        access: |_, _, _| panic!("the web UI does not ask how the page is reached"),
+        fingerprint: |_, _, _| panic!("the web UI does not read fingerprints"),
     };
 
     /// A running server and the job state it reports.
