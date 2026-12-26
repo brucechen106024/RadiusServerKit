@@ -142,3 +142,7 @@ sudo python3 -c 'import fcntl,time; f=open("/var/lib/dpkg/lock-frontend","w"); f
 ## Codex 唯讀審查：指令全部被拒絕
 
 `codex exec --ignore-user-config` 會連 Windows 沙箱設定一起略過，結果每個指令都是 `Rejected`，但程序仍以 0 結束。補上 `-c 'windows.sandbox="elevated"'`（沿用使用者設定的值），並檢查輸出裡實際執行過指令。
+
+## 不要在禁止服務啟動時排隊等鎖
+
+`policy-rc.d` 是全系統的。建立它之後用很長的 `DPkg::Lock::Timeout` 排隊，背景更新的服務這段時間都起不來。改成 `DPkg::Lock::Timeout=0`，鎖被佔用就移除 `policy-rc.d`、稍後重試（`scripts/lib/packages.sh`）。建立時用 `set -C`，避免覆蓋等待期間別人建立的檔案。

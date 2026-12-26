@@ -33,7 +33,7 @@
 3. Alpha.4 — 完整 802.1X 實驗室：多 Client、Wireless、動態 VLAN、CoA、持續資料平面控制。
 4. Beta — 正式產品驗收：實體設備相容性、完整資安驗證、異常復原、Reset/Purge 及其他 PKI 專案整合。
 
-Alpha.2 進度（`c0e693c`）：C1–C5 經一次獨立審查（Codex，`0dc89d1`），指出的缺陷已修正並在 VM 驗證；修正本身尚未再審。上方功能矩陣是 9a65a21 的狀態，細節以 `docs/VALIDATION.md` 最後一節為準。Alpha.2 尚未核准。
+Alpha.2 進度（`c0e693c`）：C1–C5 經一次獨立審查（Codex，`0dc89d1`），指出的缺陷已修正；複查後再修六項（`980a696`）並在 VM 驗證，其餘列為已知限制（`docs/VALIDATION.md` 最後一節）。上方功能矩陣是 9a65a21 的狀態，細節以 `docs/VALIDATION.md` 最後一節為準。Alpha.2 尚未核准。
 
 ## 版本建議（原提案）
 1. Alpha.2：先完成 C1–C5（互動 timeout、Proxy 升級相容、Provision、Report、A6），再取得同一 commit 的 Windows/Ubuntu 編譯和 VM 驗收，鎖定可靠基礎。
