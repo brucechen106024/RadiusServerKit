@@ -119,6 +119,11 @@
 - `web_capable <release>`：該版本含 `scripts/lib/mode.sh`
 - `rsk-admin` 只在部署時啟動或重啟，不列入 `repair`／`rollback` 重啟的 `UNITS`
 
+審查 Task 4 後補充：
+- nginx 用 `proxy_set_header Host $http_host`（預設值會讓每個操作 403，`$host` 會丟掉 port，通道的 8443 就不能用），並覆寫 `X-Real-IP`。
+- `web.htpasswd` 現為 `root:www-data 640`，切到一般模式時要改成 `rskweb` 讀得到。
+- 伺服器只在啟動時讀模式：切到一般模式時，`rsk-web` 重啟完成後 nginx 才能拿掉 `auth_basic`。
+
 - [ ] 測試：兩種模式的 nginx 與單元內容；部署在啟用各步（啟動失敗、RADIUS 外露、信號中斷）失敗後，設定與模式回到原狀；首次安裝失敗時 nginx 停止；還原失敗時 nginx 停止；`rollback` 到不支援的版本：`RSK_FROM_WEB=1` → 拒絕且未切換，命令列 → 先寫開發者設定再切換；`status` 在一般模式列出 `rsk-admin`、憑證缺目前 IP 時 `WARNING:`；`uninstall` 移除 `rsk-admin`
 - [ ] `bash tests/shell/run.sh` 失敗 → 實作 → 全部通過 → commit
 
