@@ -1,5 +1,5 @@
 //! Building the remote sudo command line and recognising its refusals.
-use rsk_core::remote_command;
+use rsk_core::{remote_command, SudoAuth};
 
 /// The remote command line for a privileged operation. The password is never part of it.
 pub fn sudo_command(args: &[&str], password: bool, remote_timeout: bool) -> String {
@@ -33,6 +33,14 @@ pub(crate) fn terminal_sudo_command(args: &[&str], remote_timeout: bool) -> Stri
     all.extend_from_slice(args);
     remote_command(&all)
 }
+/// The remote command line for each way of giving the password.
+pub(crate) fn sudo_line(args: &[&str], auth: &SudoAuth, remote_timeout: bool) -> String {
+    match auth {
+        SudoAuth::Interactive => terminal_sudo_command(args, remote_timeout),
+        SudoAuth::Password(_) => sudo_command(args, true, remote_timeout),
+        SudoAuth::NonInteractive => sudo_command(args, false, remote_timeout),
+    }
+}
 /// A fixed message when sudo itself refused; its own output is not passed on.
 pub fn sudo_failure(stderr: &str) -> Option<&'static str> {
     if stderr.contains("sudo: a password is required") {
@@ -49,6 +57,7 @@ pub fn sudo_failure(stderr: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rsk_core::SudoPassword;
 
     #[test]
     fn password_command_shuts_stdin_for_the_script() {
@@ -100,5 +109,17 @@ mod tests {
         let needed = sudo_failure("sudo: a password is required\n").unwrap();
         assert!(needed.contains("--sudo-password-stdin"), "{needed}");
         assert_eq!(sudo_failure("FAIL: RADIUS is not listening"), None);
+    }
+    #[test]
+    fn every_way_of_giving_the_password_keeps_the_remote_limit() {
+        let password = SudoAuth::Password(SudoPassword::new(b"pw".to_vec()).unwrap());
+        for auth in [SudoAuth::Interactive, SudoAuth::NonInteractive, password] {
+            let limited = sudo_line(&["true"], &auth, true);
+            assert!(
+                limited.contains("'timeout' '--kill-after=60' '1800'"),
+                "{limited}"
+            );
+            assert!(!sudo_line(&["true"], &auth, false).contains("timeout"));
+        }
     }
 }

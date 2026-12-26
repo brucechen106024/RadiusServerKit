@@ -42,6 +42,13 @@ fn missing_prerequisite(mode: &str, exists: impl Fn(&str) -> bool) -> bool {
     };
     mode == "wireless" || required.iter().any(|tool| !exists(tool))
 }
+/// Whether this host can run the baseline suite: the wired mode needs everything it uses.
+pub fn ready() -> bool {
+    ready_with(tool_exists)
+}
+fn ready_with(exists: impl Fn(&str) -> bool) -> bool {
+    !missing_prerequisite("wired", exists)
+}
 pub fn run(mode: &str, keep: bool) -> Result<Report> {
     if !["direct", "wired", "wireless"].contains(&mode) {
         bail!("Invalid lab mode")
@@ -125,6 +132,15 @@ mod root_tests {
         assert!(missing_prerequisite("direct", without("radclient")));
         assert!(!missing_prerequisite("direct", without("hostapd")));
         assert!(missing_prerequisite("wired", without("hostapd")));
+    }
+    #[test]
+    fn a_host_is_ready_only_with_every_tool_the_baseline_suite_uses() {
+        let without = |name: &'static str| move |tool: &str| tool != name;
+        assert!(ready_with(|_| true));
+        assert!(!ready_with(without("radclient")));
+        assert!(!ready_with(without("hostapd")));
+        // Only the wireless mode would need these, and it has no runner.
+        assert!(ready_with(without("tshark")));
     }
     #[test]
     fn an_unknown_mode_is_refused() {

@@ -10,6 +10,9 @@ use rsk_core::{capture_deadline, remote_command, set_mode, Outcome, Target};
 use std::path::Path;
 use std::{fs, process::Command};
 
+/// Adds the public key `$1` to the account unless it is already there.
+const APPEND_KEY: &str = r#"umask 077; mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; touch "$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"; grep -Fqx -- "$1" "$HOME/.ssh/authorized_keys" || printf '%s\n' "$1" >> "$HOME/.ssh/authorized_keys""#;
+
 /// The local programs and the profile store that enrollment uses; replaced in tests.
 trait Tools {
     fn run(&self, cmd: &mut Command) -> Result<Outcome>;
@@ -127,13 +130,12 @@ impl Ssh {
         if !public.starts_with("ssh-ed25519 ") || public.contains('\n') || public.contains('\r') {
             bail!("Unexpected public key format");
         }
-        let script = r#"umask 077; mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; touch "$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"; grep -Fqx -- "$1" "$HOME/.ssh/authorized_keys" || printf '%s\n' "$1" >> "$HOME/.ssh/authorized_keys""#;
         // First password is entered directly into OpenSSH's console prompt.
         let mut cmd = openssh("ssh")?;
         self.options(&mut cmd, false, false)?;
         cmd.arg("-T")
             .arg(self.host())
-            .arg(remote_command(&["sh", "-c", script, "sh", public]));
+            .arg(remote_command(&["sh", "-c", APPEND_KEY, "sh", public]));
         if !tools.login(&mut cmd)? {
             bail!("Enrollment login failed");
         }
@@ -426,5 +428,20 @@ mod tests {
         let result = ssh.probe_host_key(&System(std::time::Duration::from_secs(60)));
         let error = result.expect_err("no host key was read").to_string();
         assert!(error.contains("Could not read the SSH host key"), "{error}");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn the_key_is_added_to_the_server_only_once() {
+        let home = TempDir::new().unwrap();
+        for _ in 0..2 {
+            let status = Command::new("sh")
+                .args(["-c", APPEND_KEY, "sh", "ssh-ed25519 AAAA test"])
+                .env("HOME", home.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        let keys = fs::read_to_string(home.path().join(".ssh/authorized_keys")).unwrap();
+        assert_eq!(keys, "ssh-ed25519 AAAA test\n");
     }
 }

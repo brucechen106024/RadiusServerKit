@@ -30,7 +30,8 @@ fn run() -> Result<u8> {
                 "{}",
                 serde_json::to_string_pretty(&rsk_lab::capabilities())?
             );
-            Ok(0)
+            // 2: blocked, as for a lab that cannot run.
+            Ok(if rsk_lab::ready() { 0 } else { 2 })
         }
         "lab-direct" | "lab-wired" | "lab-wired-keep" | "lab-wireless" => {
             let (mode, keep) = lab_mode(action);

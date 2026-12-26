@@ -1,5 +1,5 @@
 . "$(dirname "$0")/../support/shell.sh"
-lib lab
+lib apt lab
 record apt-get systemctl
 # Not the answer of the machine running this test.
 dpkg-query(){ return 1; }
@@ -18,8 +18,9 @@ grep -q '^apt-get install .*-o DPkg::Lock::Timeout=600' "$CALLS" || fail "a busy
 called "systemctl disable --now hostapd.service" || fail "hostapd left enabled"
 
 # Only a hostapd that lab-setup itself brought in has its service switched off.
+lab_line=" $(grep -m1 '^apt-get install' "$CALLS") "
 for tool in hostapd wpasupplicant nftables tcpdump tshark iputils-ping; do
- called "$tool" || fail "lab tool not installed: $tool"
+ [[ "$lab_line" == *" $tool "* ]] || fail "lab tool not installed: $tool"
 done
 dpkg-query(){ echo 'install ok installed'; }
 forget; expect_status 0 lab_setup
@@ -27,3 +28,7 @@ forget; expect_status 0 lab_setup
 dpkg-query(){ return 1; }
 forget; expect_status 0 lab_setup
 called "systemctl disable --now hostapd.service" || fail "the packaged hostapd service was left enabled"
+# A version the owner put on hold is still theirs.
+dpkg-query(){ echo 'hold ok installed'; }
+forget; expect_status 0 lab_setup
+! grep -q '^systemctl' "$CALLS" || fail "a held hostapd was stopped"

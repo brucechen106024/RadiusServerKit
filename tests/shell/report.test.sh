@@ -13,6 +13,11 @@ refused=0
 if [[ ! -r "$DATA/reports" ]]; then ( expect_status 2 show_reports; says "cannot read" ) || refused=1; fi
 chmod 700 "$DATA/reports"
 [[ $refused == 0 ]] || exit 1
+# Readable names without the right to open them are no better.
+chmod 600 "$DATA/reports"
+if [[ ! -x "$DATA/reports" ]]; then ( expect_status 2 show_reports; says "cannot read" ) || refused=1; fi
+chmod 700 "$DATA/reports"
+[[ $refused == 0 ]] || exit 1
 # A machine without the directory is not installed properly: that is not an empty list.
 rm -rf "$DATA/reports"
 expect_status 2 show_reports; says "missing"

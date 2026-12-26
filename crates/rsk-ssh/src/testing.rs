@@ -12,6 +12,7 @@ pub const STAGE: &str = "/tmp/rsk-stage.abcd1234";
 pub struct FakeRemote {
     calls: RefCell<Vec<String>>,
     replies: RefCell<Vec<(String, i32, String)>>,
+    failures: RefCell<Vec<(String, String)>>,
     /// Remote files by path.
     pub files: RefCell<BTreeMap<String, Vec<u8>>>,
 }
@@ -23,6 +24,11 @@ impl FakeRemote {
     pub fn reply(&self, prefix: &str, exit_code: i32, stdout: &str) {
         let reply = (prefix.into(), exit_code, stdout.into());
         self.replies.borrow_mut().push(reply);
+    }
+    /// Fails every command starting with `prefix`, as an expired or refused run does.
+    pub fn fail(&self, prefix: &str, message: &str) {
+        let failure = (prefix.into(), message.into());
+        self.failures.borrow_mut().push(failure);
     }
     pub fn calls(&self) -> Vec<String> {
         self.calls.borrow().clone()
@@ -37,6 +43,11 @@ impl FakeRemote {
             stdout,
             stderr: String::new(),
         };
+        for (prefix, message) in self.failures.borrow().iter() {
+            if command.starts_with(prefix) {
+                anyhow::bail!("{message}");
+            }
+        }
         for (prefix, code, stdout) in self.replies.borrow().iter() {
             if command.starts_with(prefix) {
                 return Ok(reply(*code, stdout.clone()));

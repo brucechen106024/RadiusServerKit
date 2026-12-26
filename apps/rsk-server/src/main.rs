@@ -36,29 +36,38 @@ fn report_path(dir: &Path, id: &str) -> Option<std::path::PathBuf> {
         None
     }
 }
-async fn reports() -> Json<Value> {
-    Json(json!(collect(Path::new(REPORTS))))
+async fn reports() -> impl IntoResponse {
+    match collect(Path::new(REPORTS)) {
+        Ok(docs) => Json(docs).into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "report directory missing or unreadable",
+        )
+            .into_response(),
+    }
 }
-fn collect(dir: &Path) -> Vec<Value> {
+/// The reports in `dir`. A directory that is absent, linked or unreadable is not an empty list.
+fn collect(dir: &Path) -> std::io::Result<Vec<Value>> {
+    if !fs::symlink_metadata(dir)?.is_dir() {
+        return Err(std::io::ErrorKind::NotADirectory.into());
+    }
     let mut docs = Vec::<Value>::new();
-    if let Ok(files) = fs::read_dir(dir) {
-        for p in files.flatten().take(100) {
-            let q = p.path();
-            if let Some(id) = q.file_stem().and_then(|p| p.to_str()) {
-                if q.extension().and_then(|x| x.to_str()) != Some("json") {
-                    continue;
-                }
-                if let Some(p) = report_path(dir, id) {
-                    if let Ok(bytes) = fs::read(p) {
-                        if let Ok(doc) = serde_json::from_slice(&bytes) {
-                            docs.push(doc)
-                        }
+    for p in fs::read_dir(dir)?.flatten().take(100) {
+        let q = p.path();
+        if let Some(id) = q.file_stem().and_then(|p| p.to_str()) {
+            if q.extension().and_then(|x| x.to_str()) != Some("json") {
+                continue;
+            }
+            if let Some(p) = report_path(dir, id) {
+                if let Ok(bytes) = fs::read(p) {
+                    if let Ok(doc) = serde_json::from_slice(&bytes) {
+                        docs.push(doc)
                     }
                 }
             }
         }
     }
-    docs
+    Ok(docs)
 }
 async fn report(AxumPath(id): AxumPath<String>) -> impl IntoResponse {
     if let Some(p) = report_path(Path::new(REPORTS), &id) {
@@ -107,7 +116,10 @@ mod tests {
         file("cccccccccccc.txt", "{}");
         file("dddddddddddd.json", "not json");
         fs::create_dir(dir.path().join("eeeeeeeeeeee.json")).unwrap();
-        assert_eq!(collect(dir.path()), [json!({"run_id":"0123456789ab"})]);
+        assert_eq!(
+            collect(dir.path()).unwrap(),
+            [json!({"run_id":"0123456789ab"})]
+        );
         assert!(report_path(dir.path(), "0123456789ab").is_some());
         assert!(report_path(dir.path(), "eeeeeeeeeeee").is_none());
     }
@@ -122,5 +134,17 @@ mod tests {
         )
         .unwrap();
         assert!(report_path(dir.path(), "ffffffffffff").is_none());
+    }
+    #[test]
+    fn a_missing_or_linked_report_directory_is_not_an_empty_list() {
+        let dir = TempDir::new().unwrap();
+        assert!(collect(&dir.path().join("absent")).is_err());
+        assert_eq!(collect(dir.path()).unwrap(), Vec::<Value>::new());
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+            assert!(collect(&link).is_err());
+        }
     }
 }

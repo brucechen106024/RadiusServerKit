@@ -73,19 +73,13 @@ fn server_config(config: &str, runtime: Option<&Path>) -> String {
     }
     lines.join("\n") + "\n"
 }
-pub fn make_radius_config(dest: &Path, pki: &Path, lab_password: Option<&str>) -> Result<String> {
-    if let Some(password) = lab_password {
-        if password.is_empty() || !password.bytes().all(|b| b.is_ascii_hexdigit()) {
-            bail!("Invalid isolated lab password");
-        }
-    }
-    let source = Path::new("/etc/freeradius/3.0");
-    if dest.exists() {
-        bail!("Refusing overwrite: {}", dest.display());
-    }
-    fs::create_dir_all(dest)?;
-    tool("cp", &["-a", "/etc/freeradius/3.0/.", path_str(dest)?])?;
-    fix_links(dest, source, dest)?;
+/// Rewrites a copy of the distribution configuration; returns the client secret and, for a lab,
+/// the directory its daemon keeps its runtime files in.
+fn configure(
+    dest: &Path,
+    pki: &Path,
+    lab_password: Option<&str>,
+) -> Result<(String, Option<std::path::PathBuf>)> {
     let secret = random_hex(32);
     fs::write(dest.join("clients.conf"),format!("client rsk_loopback {{\n ipaddr = 127.0.0.1\n secret = {secret}\n require_message_authenticator = yes\n}}\n"))?;
     for filename in ["default", "inner-tunnel"] {
@@ -137,6 +131,23 @@ pub fn make_radius_config(dest: &Path, pki: &Path, lab_password: Option<&str>) -
     rewrite_regular(&dest.join("radiusd.conf"), |s| {
         server_config(&s, runtime.as_deref())
     })?;
+    Ok((secret, runtime))
+}
+
+pub fn make_radius_config(dest: &Path, pki: &Path, lab_password: Option<&str>) -> Result<String> {
+    if let Some(password) = lab_password {
+        if password.is_empty() || !password.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("Invalid isolated lab password");
+        }
+    }
+    let source = Path::new("/etc/freeradius/3.0");
+    if dest.exists() {
+        bail!("Refusing overwrite: {}", dest.display());
+    }
+    fs::create_dir_all(dest)?;
+    tool("cp", &["-a", "/etc/freeradius/3.0/.", path_str(dest)?])?;
+    fix_links(dest, source, dest)?;
+    let (secret, runtime) = configure(dest, pki, lab_password)?;
     if let Some(runtime) = &runtime {
         fs::create_dir_all(runtime)?;
         tool("chown", &["freerad:freerad", path_str(runtime)?])?;
@@ -149,7 +160,7 @@ pub fn make_radius_config(dest: &Path, pki: &Path, lab_password: Option<&str>) -
 
 #[cfg(test)]
 mod tests {
-    use super::{loopback_only, server_config};
+    use super::{configure, loopback_only, server_config};
     use std::path::Path;
     #[test]
     fn wildcard_listeners_become_loopback() {
@@ -182,5 +193,23 @@ mod tests {
     #[test]
     fn a_configuration_without_the_proxy_setting_gets_it() {
         assert!(server_config("logdir = /var/log\n", None).contains("\nproxy_requests = no\n"));
+    }
+    #[test]
+    fn a_production_configuration_is_written_without_proxying() {
+        let dir = rsk_core::testing::TempDir::new().unwrap();
+        let dest = dir.path();
+        for name in ["mods-available", "mods-config/files", "sites-available"] {
+            std::fs::create_dir_all(dest.join(name)).unwrap();
+        }
+        for (name, text) in [
+            ("radiusd.conf", "proxy_requests = yes\n"),
+            ("mods-available/eap", ""),
+            ("mods-config/files/authorize", ""),
+        ] {
+            std::fs::write(dest.join(name), text).unwrap();
+        }
+        configure(dest, dest, None).unwrap();
+        let written = std::fs::read_to_string(dest.join("radiusd.conf")).unwrap();
+        assert_eq!(written, "proxy_requests = no\n");
     }
 }

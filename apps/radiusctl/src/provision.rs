@@ -1,7 +1,7 @@
 //! One command for a whole installation: enroll, deploy and test, stopping at the first failure.
 use crate::Backend;
 use anyhow::{Context, Result};
-use rsk_core::{Operation, SudoAuth, Target};
+use rsk_core::{Operation, Outcome, SudoAuth, Target};
 use std::path::Path;
 
 /// In order. Status follows the deployment and again the tests, which start and stop services.
@@ -15,39 +15,58 @@ const STEPS: [Operation; 7] = [
     Operation::Status,
 ];
 
-/// What a run that ended at `STEPS[at]` did and did not do.
-fn stopped(at: usize) -> String {
-    let names = |steps: &[Operation]| {
-        let all: Vec<_> = steps.iter().map(|op| op.action()).collect();
-        if all.is_empty() {
+/// What a run that ended at `at` did and did not do.
+fn halted(done: &[&str], at: &str, rest: &[Operation]) -> String {
+    let list = |names: Vec<&str>| {
+        if names.is_empty() {
             "none".to_string()
         } else {
-            all.join(", ")
+            names.join(", ")
         }
     };
-    let done = match at {
-        0 => "enroll".to_string(),
-        _ => format!("enroll, {}", names(&STEPS[..at])),
-    };
     format!(
-        "Stopped at {}. Completed: {done}. Not run: {}.",
-        STEPS[at].action(),
-        names(&STEPS[at + 1..])
+        "Stopped at {at}. Completed: {}. Not run: {}.",
+        list(done.to_vec()),
+        list(rest.iter().map(|op| op.action()).collect())
     )
+}
+fn stopped(at: usize) -> String {
+    let done: Vec<_> = std::iter::once("enroll")
+        .chain(STEPS[..at].iter().map(|op| op.action()))
+        .collect();
+    halted(&done, STEPS[at].action(), &STEPS[at + 1..])
+}
+/// The warnings a step printed; the rest of a successful step's output is not repeated.
+fn warnings(result: &Outcome) -> impl Iterator<Item = &str> {
+    result
+        .stdout
+        .lines()
+        .chain(result.stderr.lines())
+        .filter(|line| line.starts_with("WARNING:"))
 }
 
 pub(crate) fn run(backend: Backend, project: &Path, target: Target, auth: SudoAuth) -> Result<u8> {
     // Before anything on the host changes: a stale build would only fail at the deployment.
-    (backend.verify)(project)?;
+    (backend.verify)(project).with_context(|| {
+        let rest: Vec<_> = STEPS.iter().map(|op| op.action()).collect();
+        format!(
+            "Stopped at verify. Completed: none. Not run: enroll, {}.",
+            rest.join(", ")
+        )
+    })?;
     println!("== enroll");
-    (backend.enroll)(target.clone())?;
+    (backend.enroll)(target.clone()).with_context(|| halted(&[], "enroll", &STEPS))?;
     for (at, op) in STEPS.into_iter().enumerate() {
         println!("== {}", op.action());
         let result = (backend.execute)(target.clone(), op, project, true, auth.for_step(op))
             .with_context(|| stopped(at))?;
+        for line in warnings(&result) {
+            (backend.say)(line);
+        }
         if result.exit_code != 0 {
             println!("{}", serde_json::to_string_pretty(&result)?);
-            eprintln!("{} Exit code {}.", stopped(at), result.exit_code);
+            let summary = format!("{} Exit code {}.", stopped(at), result.exit_code);
+            (backend.say)(&summary);
             return Ok(1);
         }
     }
@@ -78,6 +97,12 @@ mod tests {
             stderr: String::new(),
         })
     }
+    thread_local! {
+        static SAID: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    fn said() -> Vec<String> {
+        SAID.with(|said| said.borrow().clone())
+    }
     fn backend() -> Backend {
         Backend {
             profile: |_| Ok(rsk_core::testing::target()),
@@ -90,6 +115,7 @@ mod tests {
                 Ok(())
             },
             prompt: || SudoPassword::new(b"typed".to_vec()),
+            say: |line| SAID.with(|said| said.borrow_mut().push(line.into())),
             execute: |_, op, _, confirm, auth| {
                 let auth = match auth {
                     SudoAuth::Password(p) => String::from_utf8_lossy(&p.line()).trim().to_string(),
@@ -182,6 +208,53 @@ mod tests {
             "{error}"
         );
         assert!(error.ends_with("sudo authentication failed"), "{error}");
+    }
+    #[test]
+    fn warnings_of_a_step_that_succeeded_are_passed_on() {
+        let warned = Backend {
+            execute: |_, op, _, _, _| {
+                let mut out = outcome(0)?;
+                if op == Operation::Deploy {
+                    out.stdout = "unpacked\n".into();
+                    out.stderr = "noise\nWARNING: proxying is still on\n".into();
+                }
+                Ok(out)
+            },
+            ..backend()
+        };
+        assert_eq!(provision(warned).unwrap(), 0);
+        assert_eq!(said(), ["WARNING: proxying is still on"]);
+    }
+    #[test]
+    fn a_step_that_exits_nonzero_is_named_along_with_what_did_not_run() {
+        let failing = Backend {
+            execute: |_, op, _, _, _| outcome(i32::from(op == Operation::Deploy) * 2),
+            ..backend()
+        };
+        assert_eq!(provision(failing).unwrap(), 1);
+        assert_eq!(said(), [format!("{} Exit code 2.", stopped(1))]);
+    }
+    #[test]
+    fn a_run_that_fails_before_its_first_step_says_that_nothing_else_ran() {
+        let all = "check, deploy, status, lab-setup, lab-preflight, test, status.";
+        let stale = Backend {
+            verify: |_| bail!("stale release"),
+            ..backend()
+        };
+        let error = format!("{:#}", provision(stale).unwrap_err());
+        assert_eq!(
+            error,
+            format!("Stopped at verify. Completed: none. Not run: enroll, {all}: stale release")
+        );
+        let refused = Backend {
+            enroll: |_| bail!("login failed"),
+            ..backend()
+        };
+        let error = format!("{:#}", provision(refused).unwrap_err());
+        assert_eq!(
+            error,
+            format!("Stopped at enroll. Completed: none. Not run: {all}: login failed")
+        );
     }
     #[test]
     fn a_release_that_does_not_verify_touches_no_host() {

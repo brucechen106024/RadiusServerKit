@@ -13,7 +13,7 @@ check_release(){
 check_machine(){
     if [[ -f "$CONF/managed" && ! -f "$CONF/rust-managed" ]]; then echo "BLOCKED: Python alpha migration not automatic; use a fresh Ubuntu VM"; exit 2; fi
     [[ ! -f "$CONF/managed" ]] || return 0
-    if [[ ! -f "$CONF/provisioning" ]] && { dpkg-query -W -f='${Status}\n' freeradius nginx mariadb-server 2>/dev/null || true; } | grep -q 'install ok installed'; then echo "BLOCKED: existing service packages detected; use a fresh Ubuntu machine"; exit 2; fi
+    if [[ ! -f "$CONF/provisioning" ]] && { installed freeradius || installed nginx || installed mariadb-server; }; then echo "BLOCKED: existing service packages detected; use a fresh Ubuntu machine"; exit 2; fi
     if [[ ! -f "$CONF/provisioning" ]] && ss -H -lntu | awk '{print $5}' | grep -Eq ':(443|1812|1813|8000)$'; then echo "BLOCKED: required port occupied"; exit 2; fi
     touch "$CONF/provisioning"
 }

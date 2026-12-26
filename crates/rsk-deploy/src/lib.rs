@@ -12,6 +12,9 @@ use rsk_core::{Operation, Outcome, SudoAuth, Target};
 use rsk_ssh::{staging, Remote, Ssh};
 use std::path::Path;
 
+/// What `check` reports; it fails when a command is missing that a deployment needs.
+const CHECK: &str = "set -e; cat /etc/os-release; uname -m; uname -r; df -h /; ss -lntu; command -v apt-get; command -v systemctl";
+
 pub fn run_operation(
     target: Target,
     op: Operation,
@@ -43,21 +46,32 @@ fn run_with<R: Remote>(
 /// The remote part of an operation; `run_operation` has checked confirmation and authentication.
 fn operate(ssh: &dyn Remote, op: Operation, project: &Path, auth: &SudoAuth) -> Result<Outcome> {
     match op {
-        Operation::Check => ssh.exec(
-            &[
-                "sh",
-                "-c",
-                "cat /etc/os-release; uname -m; uname -r; df -h /; ss -lntu; command -v apt-get; command -v systemctl",
-            ],
-            false,
-        ),
+        Operation::Check => ssh.exec(&["sh", "-c", CHECK], false),
         Operation::Deploy | Operation::Update => {
             let (_tmp, archive) = stage_release(project, ssh)?;
             let stage = staging(ssh)?;
             send_verified(&stage, Path::new(&archive))?;
             let script = format!("{}/scripts/install.sh", stage.path());
             // install.sh restores the previous release on TERM, so it may be timed out remotely.
-            let mut out = ssh.exec_sudo(&["bash", &script, stage.path()], auth, true)?;
+            let run = ssh.exec_sudo(&["bash", &script, stage.path()], auth, true);
+            // Neither a lost connection nor an expired deadline stops the installer, which is
+            // still reading these files.
+            let lost = match &run {
+                Ok(out) => out.exit_code == 255,
+                Err(error) => format!("{error:#}").contains("remote state unknown"),
+            };
+            let left = format!("{} was left on the server", stage.path());
+            if lost {
+                stage.keep();
+            }
+            let mut out = match run {
+                Err(error) if lost => return Err(error.context(left)),
+                run => run?,
+            };
+            if lost {
+                out.stderr
+                    .push_str(&format!("\n{left}; the installer may still be running."));
+            }
             if matches!(auth, SudoAuth::Interactive) {
                 out.stdout = "Interactive deployment finished".into();
             }
@@ -173,5 +187,67 @@ mod dispatch_tests {
         remote.reply("uname", 0, "aarch64");
         assert!(run(&remote, Operation::Deploy, dir.path()).is_err());
         assert_eq!(remote.calls(), ["uname -m"]);
+    }
+    #[test]
+    fn a_stage_the_installer_may_still_be_reading_is_left_on_the_server() {
+        let dir = project();
+        let install = format!("bash {STAGE}/scripts/install.sh");
+        let expired = FakeRemote::new();
+        expired.fail(&install, "Operation timed out; remote state unknown");
+        let error = run(&expired, Operation::Deploy, dir.path()).unwrap_err();
+        assert!(
+            format!("{error:#}").contains(&format!("{STAGE} was left")),
+            "{error:#}"
+        );
+        assert!(!expired.called("rm -rf"));
+        let dropped = FakeRemote::new();
+        dropped.reply(&install, 255, "");
+        let out = run(&dropped, Operation::Deploy, dir.path()).unwrap();
+        assert!(
+            out.stderr.contains(&format!("{STAGE} was left")),
+            "{}",
+            out.stderr
+        );
+        assert!(!dropped.called("rm -rf"));
+    }
+    #[test]
+    fn a_refused_or_failed_installation_still_removes_its_stage() {
+        let dir = project();
+        let install = format!("bash {STAGE}/scripts/install.sh");
+        let refused = FakeRemote::new();
+        refused.fail(&install, "sudo authentication failed");
+        assert!(run(&refused, Operation::Deploy, dir.path()).is_err());
+        assert!(refused.called("rm -rf"));
+        let failed = FakeRemote::new();
+        failed.reply(&install, 2, "");
+        run(&failed, Operation::Deploy, dir.path()).unwrap();
+        assert!(failed.called("rm -rf"));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_server_without_apt_or_systemd_fails_the_check() {
+        let bin = TempDir::new().unwrap();
+        let stub = |name: &str| {
+            let path = bin.path().join(name);
+            std::fs::write(&path, "#!/bin/sh\n").unwrap();
+            rsk_core::set_mode(&path, 0o755).unwrap();
+        };
+        let check = || {
+            std::process::Command::new("/bin/sh")
+                .args(["-c", CHECK])
+                .env("PATH", bin.path())
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        for name in ["cat", "uname", "df", "ss", "systemctl"] {
+            stub(name);
+        }
+        assert!(!check(), "no apt-get");
+        stub("apt-get");
+        assert!(check());
+        std::fs::remove_file(bin.path().join("systemctl")).unwrap();
+        assert!(!check(), "no systemctl");
     }
 }

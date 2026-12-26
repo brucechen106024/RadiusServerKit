@@ -29,7 +29,8 @@ manage(){ bash "$TMP/manage.sh" "$@"; }
 
 expect_status 0 manage status; says "Health: PASS"
 FAIL_SERVICE=rsk-radius; export FAIL_SERVICE; expect_status 1 manage status; says "Health: FAIL"; unset FAIL_SERVICE
-expect_status 0 manage report
+echo '{"dispatched":1}' > "$DATA/reports/a.json"
+expect_status 0 manage report; says '"dispatched":1'
 # A report needs no deployment lock: one can be read while a deployment runs.
 ( flock 9; expect_status 0 manage report ) 9>"$TMP/test.lock" || fail "report waited for the lock"
 # Root is checked before the reports are read.

@@ -61,6 +61,8 @@ struct Backend {
     enroll: fn(Target) -> Result<()>,
     /// Asks for the sudo password on the terminal without showing it.
     prompt: fn() -> Result<SudoPassword>,
+    /// What provision has to say besides the step names: warnings and where it stopped.
+    say: fn(&str),
     execute: Execute,
 }
 const BACKEND: Backend = Backend {
@@ -68,6 +70,7 @@ const BACKEND: Backend = Backend {
     verify: rsk_deploy::verify_local_release,
     enroll: |target| Ssh::new(target)?.enroll(false),
     prompt: || SudoPassword::new(rpassword::prompt_password("sudo password: ")?.into_bytes()),
+    say: |line| eprintln!("{line}"),
     execute: rsk_deploy::run_operation,
 };
 
@@ -338,6 +341,7 @@ mod tests {
             verify: |_| panic!("nothing may be verified"),
             enroll: |_| panic!("nothing may be enrolled"),
             prompt: || panic!("nothing may be asked"),
+            say: |_| (),
             execute,
         };
         run_with(cli, backend, MustNotRead, false, false).await
@@ -413,18 +417,19 @@ mod tests {
             verify: |_| Ok(()),
             enroll: |target| bail!("enroll {} {}", target.host, target.username),
             prompt: || bail!("asked"),
+            say: |_| (),
             execute: NEVER,
         };
         let cli = Cli::try_parse_from(["radiusctl", "provision"].iter().chain(args)).unwrap();
         match run_with(cli, backend, stdin, terminal, terminal).await {
             Ok(code) => format!("exit {code}"),
-            Err(error) => error.to_string(),
+            Err(error) => format!("{error:#}"),
         }
     }
     #[tokio::test]
     async fn provision_uses_the_given_host_or_the_saved_one() {
         let saved = provision(&["--confirm"], b"", false).await;
-        assert_eq!(saved, "enroll 192.0.2.1 nobody");
+        assert!(saved.ends_with(": enroll 192.0.2.1 nobody"), "{saved}");
         let given = [
             "--confirm",
             "--host",
@@ -434,10 +439,8 @@ mod tests {
             "--fingerprint",
             "SHA256:x",
         ];
-        assert_eq!(
-            provision(&given, b"", false).await,
-            "enroll 192.0.2.7 other"
-        );
+        let other = provision(&given, b"", false).await;
+        assert!(other.ends_with(": enroll 192.0.2.7 other"), "{other}");
         let partial = provision(&["--confirm", "--host", "192.0.2.7"], b"", false).await;
         assert!(partial.contains("--username required"), "{partial}");
     }
@@ -455,6 +458,33 @@ mod tests {
         // --interactive would ask again at every privileged step.
         let refused = provision(&["--confirm", "--interactive"], b"", true).await;
         assert!(refused.contains("remove --interactive"), "{refused}");
+    }
+    #[tokio::test]
+    async fn the_password_typed_at_the_start_is_the_one_the_deployment_gets() {
+        let backend = Backend {
+            profile: PROFILES,
+            verify: |_| Ok(()),
+            enroll: |_| Ok(()),
+            prompt: || SudoPassword::new(b"typed".to_vec()),
+            say: |_| (),
+            execute: |_, op, _, _, auth| match (op, auth) {
+                (Operation::Deploy, SudoAuth::Password(p)) => {
+                    bail!("got {:?}", p.line().as_slice())
+                }
+                (Operation::Deploy, _) => bail!("the password was dropped"),
+                _ => Ok(rsk_core::Outcome {
+                    exit_code: 0,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }),
+            },
+        };
+        let cli = Cli::try_parse_from(["radiusctl", "provision", "--confirm"]).unwrap();
+        let error = run_with(cli, backend, MustNotRead, true, true)
+            .await
+            .unwrap_err();
+        let got = format!("got {:?}", b"typed\n");
+        assert!(format!("{error:#}").ends_with(&got), "{error:#}");
     }
     #[tokio::test]
     async fn provision_in_a_terminal_asks_for_the_password_before_it_starts() {

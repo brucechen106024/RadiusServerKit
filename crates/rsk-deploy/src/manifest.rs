@@ -53,6 +53,7 @@ const REQUIRED: &[&str] = &[
     "scripts/install.sh",
     "scripts/manage.sh",
     "scripts/lib/activate.sh",
+    "scripts/lib/apt.sh",
     "scripts/lib/config.sh",
     "scripts/lib/health.sh",
     "scripts/lib/lab.sh",

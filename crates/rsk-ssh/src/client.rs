@@ -1,7 +1,5 @@
 //! One enrolled target: pinned SSH options and remote command execution.
-use crate::{
-    hostkey::pinned, openssh::openssh, sudo::terminal_sudo_command, sudo_command, sudo_failure,
-};
+use crate::{hostkey::pinned, openssh::openssh, sudo::sudo_line, sudo_failure};
 use anyhow::{bail, Result};
 use rsk_core::{
     capture_deadline, remote_command, set_mode, state_dir, status_deadline, Outcome, SudoAuth,
@@ -145,9 +143,10 @@ impl Ssh {
         auth: &SudoAuth,
         remote_timeout: bool,
     ) -> Result<Outcome> {
+        let remote = sudo_line(args, auth, remote_timeout);
         let password = match auth {
             SudoAuth::Interactive => {
-                self.exec_terminal(args, remote_timeout)?;
+                self.exec_terminal(remote)?;
                 return Ok(Outcome {
                     exit_code: 0,
                     stdout: "Interactive operation finished".into(),
@@ -159,9 +158,7 @@ impl Ssh {
         };
         let mut cmd = openssh("ssh")?;
         self.options(&mut cmd, false, true)?;
-        cmd.arg("-T")
-            .arg(self.host())
-            .arg(sudo_command(args, password.is_some(), remote_timeout));
+        cmd.arg("-T").arg(self.host()).arg(remote);
         let line = password.map(|p| p.line());
         let mut out = capture_deadline(
             &mut cmd,
@@ -180,16 +177,20 @@ impl Ssh {
         Ok(out)
     }
     /// sudo asks for the password in the caller's terminal, so output is not captured.
-    fn exec_terminal(&self, args: &[&str], remote_timeout: bool) -> Result<()> {
+    fn exec_terminal(&self, remote: String) -> Result<()> {
         let mut cmd = openssh("ssh")?;
         self.options(&mut cmd, false, true)?;
         cmd.arg("-t")
             .arg(self.host())
-            .arg(terminal_sudo_command(args, remote_timeout))
+            .arg(remote)
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
         let status = status_deadline(&mut cmd, self.limits.slow)?;
+        // ssh reserves 255 for itself: the command may still be running.
+        if status.code() == Some(255) {
+            bail!("Connection lost; remote state unknown");
+        }
         if !status.success() {
             bail!("Remote operation failed: {status}");
         }
@@ -386,5 +387,18 @@ pub(crate) mod tests {
         assert!(arguments(&ssh, false, true)
             .iter()
             .any(|a| a == "PreferredAuthentications=publickey"));
+    }
+    #[test]
+    fn a_terminal_run_that_loses_the_connection_says_the_remote_state_is_unknown() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || server.incoming().for_each(drop));
+        let (_dir, mut ssh) = silent();
+        ssh.target.port = port;
+        let error = ssh
+            .exec_sudo(&["true"], &SudoAuth::Interactive, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("remote state unknown"), "{error}");
     }
 }

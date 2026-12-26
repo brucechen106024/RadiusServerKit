@@ -1,5 +1,5 @@
 . "$(dirname "$0")/../support/shell.sh"
-lib preflight
+lib apt preflight
 
 expect_status 0 check_platform ubuntu 24.04 x86_64
 expect_status 2 check_platform ubuntu 22.04 x86_64; says BLOCKED
@@ -19,6 +19,8 @@ expect_status 0 check_machine
 [[ -f "$CONF/provisioning" ]] || fail "provisioning not marked"
 installed=1; expect_status 0 check_machine
 rm "$CONF/provisioning"; expect_status 2 check_machine; says "existing service packages"
+dpkg-query(){ echo 'hold ok installed'; }; expect_status 2 check_machine; says "existing service packages"
+dpkg-query(){ [[ -z "$installed" ]] || echo 'install ok installed'; }
 installed=""; ports=0.0.0.0:443; expect_status 2 check_machine; says "port occupied"
 touch "$CONF/managed" "$CONF/rust-managed"; expect_status 0 check_machine
 rm "$CONF/rust-managed"; expect_status 2 check_machine; says "Python alpha"

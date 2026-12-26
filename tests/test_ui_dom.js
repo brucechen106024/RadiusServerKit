@@ -46,11 +46,11 @@ finish(async () => {
     local.clipboard.fails=true;await id("copy").onclick();
     assert.equal(id("copy").textContent,"Copy failed");
     id("refresh").onclick();assert.equal(local.refreshed(),true);
-    const calls=[];let fail=false;
+    const calls=[];let fail=false,noReports=false;
     const remote=make({mode:"server",version:"test"},async(url,opts)=>{
         calls.push([url,opts.method||"GET"]);
         if(url==="/api/status")return reply(fail?503:200,serverStatus);
-        if(url==="/api/reports")return reply(200,serverReports);
+        if(url==="/api/reports")return reply(noReports?500:200,serverReports);
         throw Error("Unexpected request");
     });
     await tick();assert.equal(remote.id("start"),undefined);
@@ -58,6 +58,13 @@ finish(async () => {
     assert.match(remote.id("tools").textContent,/Missing/);
     assert.match(remote.id("detail").textContent,/<img src=x onerror=/);
     assert.equal(remote.id("runs").children[0].children[4].children[0].href,"/api/report/0123456789ab");
+    // Reports that cannot be read are not "no runs", and they must not hide the service states.
+    noReports=true;await remote.id("refresh").onclick();await tick();
+    assert.match(remote.id("services").textContent,/active/);
+    assert.match(remote.id("runs").textContent,/Reports unavailable/);
+    assert.doesNotMatch(remote.id("runs").textContent,/No test runs/);
+    assert.match(remote.id("notice").textContent,/reports/i);
+    noReports=false;calls.splice(2);
     fail=true;await remote.id("refresh").onclick();await tick();
     assert.equal(remote.id("services").textContent,"");
     assert.match(remote.id("notice").textContent,/Unable to load/);

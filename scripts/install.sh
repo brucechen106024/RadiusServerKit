@@ -5,7 +5,7 @@ umask 027
 SRC="$(realpath "${1:?release directory required}")"
 CONF=/etc/radiusserverkit; BASE=/opt/radiusserverkit; DATA=/var/lib/radiusserverkit
 SYSTEMD=/etc/systemd/system
-for block in health preflight packages stage config units activate; do . "$SRC/scripts/lib/$block.sh"; done
+for block in apt health preflight packages stage config units activate; do . "$SRC/scripts/lib/$block.sh"; done
 . /etc/os-release
 check_platform "$ID" "$VERSION_ID" "$(uname -m)"
 check_release "$SRC"

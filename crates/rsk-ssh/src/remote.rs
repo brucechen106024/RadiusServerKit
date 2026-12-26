@@ -77,6 +77,10 @@ impl<'a> Stage<'a> {
     pub fn path(&self) -> &str {
         &self.path
     }
+    /// Leaves the directory on the server, for work there that may still be reading it.
+    pub fn keep(self) {
+        std::mem::forget(self);
+    }
 }
 impl Drop for Stage<'_> {
     fn drop(&mut self) {

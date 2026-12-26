@@ -190,6 +190,7 @@ mod tests {
         verify: |_| panic!("the web UI does not verify"),
         enroll: |_| panic!("the web UI does not enroll"),
         prompt: || panic!("the web UI has its own password field"),
+        say: |_| panic!("only provision speaks through the backend"),
         execute: |_, op, _, _, _| match op {
             Operation::Report => anyhow::bail!("no route"),
             Operation::Check => panic!("SECRETMARK"),
