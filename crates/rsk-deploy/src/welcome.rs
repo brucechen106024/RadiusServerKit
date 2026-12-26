@@ -8,6 +8,7 @@ const UNVERIFIED: &str = "/opt/radiusserverkit/current/.unverified";
 const PREVIOUS: &str = "/opt/radiusserverkit/previous";
 const MODE: &str = "/etc/radiusserverkit/mode";
 const PASSWORD: &str = "/etc/radiusserverkit/admin-initial-password";
+const PASSWORD_LABEL: &str = "Initial password (shown only this once): ";
 
 /// Whether no release has passed its checks on the server yet, so a failed first deployment that
 /// is run again still counts. Ask before deploying.
@@ -24,6 +25,52 @@ fn exists(remote: &dyn Remote, path: &str) -> Result<bool> {
     }
 }
 
+/// What became of the initial web password. It has no `Debug`, so that it cannot reach a log.
+pub enum InitialPassword {
+    /// Not a first installation, not to be revealed, or developer mode.
+    NotAsked,
+    /// The server printed it itself, where sudo was asking.
+    InTerminal,
+    Text(String),
+    Unreadable,
+}
+
+/// How to reach the web page of a deployed server.
+pub struct WebAccess {
+    pub general: bool,
+    pub address: String,
+    pub first: bool,
+    pub password: InitialPassword,
+}
+
+/// Asks the server how its web page is reached. The initial password is read, with sudo, only
+/// for a first installation in general mode that may `reveal` it.
+pub fn web_access(
+    remote: &dyn Remote,
+    auth: &SudoAuth,
+    host: &str,
+    first: bool,
+    reveal: bool,
+) -> Result<WebAccess> {
+    let general = general(remote)?;
+    let address = if host.contains(':') {
+        format!("https://[{host}]")
+    } else {
+        format!("https://{host}")
+    };
+    let password = if general && first && reveal {
+        initial_password(remote, auth)
+    } else {
+        InitialPassword::NotAsked
+    };
+    Ok(WebAccess {
+        general,
+        address,
+        first,
+        password,
+    })
+}
+
 /// The lines to print after a successful deployment; none in developer mode.
 ///
 /// The password is in them only for a first installation whose output is a `terminal`, so they
@@ -35,16 +82,15 @@ pub fn welcome(
     first: bool,
     terminal: bool,
 ) -> Result<Vec<String>> {
-    if !general(remote)? {
+    let access = web_access(remote, auth, host, first, terminal)?;
+    if !access.general {
         return Ok(Vec::new());
     }
-    let address = if host.contains(':') {
-        format!("https://[{host}]")
-    } else {
-        format!("https://{host}")
-    };
     let mut lines = vec![
-        format!("Web page: {address} (from a computer on the same private network)"),
+        format!(
+            "Web page: {} (from a computer on the same private network)",
+            access.address
+        ),
         "Sign in as: admin".to_string(),
     ];
     if first {
@@ -53,13 +99,13 @@ pub fn welcome(
                 .into(),
         );
     }
-    let shown = (first && terminal)
-        .then(|| initial_password(remote, auth))
-        .flatten();
-    match shown {
-        Some(line) => lines.push(line),
-        None => lines.push(password_look_up()),
-    }
+    lines.push(match access.password {
+        InitialPassword::Text(secret) => {
+            format!("{PASSWORD_LABEL}{secret}")
+        }
+        InitialPassword::InTerminal => "The initial password is shown above.".into(),
+        InitialPassword::NotAsked | InitialPassword::Unreadable => password_look_up(),
+    });
     Ok(lines)
 }
 
@@ -78,20 +124,27 @@ fn general(remote: &dyn Remote) -> Result<bool> {
     }
 }
 
-/// The line about the initial password, or nothing when it could not be read. Why is not said:
-/// the deployment itself succeeded, and no output of this read may be passed on.
-fn initial_password(remote: &dyn Remote, auth: &SudoAuth) -> Option<String> {
-    const LABEL: &str = "Initial password (shown only this once): ";
+/// Reads the initial password. Why it could not be is not said: the deployment itself
+/// succeeded, and no output of this read may be passed on.
+fn initial_password(remote: &dyn Remote, auth: &SudoAuth) -> InitialPassword {
     if matches!(auth, SudoAuth::Interactive) {
         // Nothing is captured while sudo asks in the terminal: the server writes the line.
-        let script = format!("printf '%s' '{LABEL}' && cat {PASSWORD}");
-        let out = remote.exec_sudo(&["sh", "-c", &script], auth, false).ok()?;
-        return (out.exit_code == 0).then(|| "The initial password is shown above.".into());
+        let script = format!("printf '%s' '{PASSWORD_LABEL}' && cat {PASSWORD}");
+        return match remote.exec_sudo(&["sh", "-c", &script], auth, false) {
+            Ok(out) if out.exit_code == 0 => InitialPassword::InTerminal,
+            _ => InitialPassword::Unreadable,
+        };
     }
-    let out = remote.exec_sudo(&["cat", PASSWORD], auth, false).ok()?;
+    let Ok(out) = remote.exec_sudo(&["cat", PASSWORD], auth, false) else {
+        return InitialPassword::Unreadable;
+    };
     let secret = out.stdout.trim();
     let plain = !secret.is_empty() && secret.bytes().all(|b| b.is_ascii_graphic());
-    (out.exit_code == 0 && plain).then(|| format!("{LABEL}{secret}"))
+    if out.exit_code == 0 && plain {
+        InitialPassword::Text(secret.into())
+    } else {
+        InitialPassword::Unreadable
+    }
 }
 
 #[cfg(test)]
@@ -241,5 +294,55 @@ mod tests {
         let text = told(&refused, &SudoAuth::Interactive, true, true);
         assert!(text.contains(LOOK_UP), "{text}");
         assert!(!text.contains("shown above"), "{text}");
+    }
+    #[test]
+    fn a_first_installation_that_may_reveal_is_given_the_password_as_a_value() {
+        let remote = server("general\n");
+        let access = web_access(&remote, &password(), "192.0.2.1", true, true).unwrap();
+        assert!(access.general && access.first);
+        assert_eq!(access.address, "https://192.0.2.1");
+        assert!(matches!(&access.password, InitialPassword::Text(t) if t == SECRET));
+    }
+    #[test]
+    fn the_password_is_not_asked_for_unless_first_and_revealed() {
+        for (first, reveal) in [(false, true), (true, false), (false, false)] {
+            let remote = server("general\n");
+            let access = web_access(&remote, &password(), "192.0.2.1", first, reveal).unwrap();
+            assert!(matches!(access.password, InitialPassword::NotAsked));
+            assert_eq!(access.first, first);
+            assert!(!used_sudo(&remote), "{:?}", remote.calls());
+        }
+    }
+    #[test]
+    fn developer_mode_access_is_not_general_and_uses_no_sudo() {
+        let remote = server("developer\n");
+        let access = web_access(&remote, &password(), "192.0.2.1", true, true).unwrap();
+        assert!(!access.general);
+        assert!(matches!(access.password, InitialPassword::NotAsked));
+        assert!(!used_sudo(&remote), "{:?}", remote.calls());
+    }
+    #[test]
+    fn an_ipv6_address_is_bracketed() {
+        let remote = server("general\n");
+        let access = web_access(&remote, &password(), "2001:db8::1", false, false).unwrap();
+        assert_eq!(access.address, "https://[2001:db8::1]");
+    }
+    #[test]
+    fn a_password_that_cannot_be_read_is_said_to_be_so() {
+        let remote = FakeRemote::new();
+        remote.reply("cat /etc/radiusserverkit/mode", 0, "general\n");
+        remote.fail(
+            "cat /etc/radiusserverkit/admin-initial-password",
+            "sudo authentication failed",
+        );
+        let access = web_access(&remote, &password(), "192.0.2.1", true, true).unwrap();
+        assert!(matches!(access.password, InitialPassword::Unreadable));
+    }
+    #[test]
+    fn a_password_the_server_printed_itself_is_said_to_be_in_the_terminal() {
+        let remote = server("general\n");
+        let auth = SudoAuth::Interactive;
+        let access = web_access(&remote, &auth, "192.0.2.1", true, true).unwrap();
+        assert!(matches!(access.password, InitialPassword::InTerminal));
     }
 }
