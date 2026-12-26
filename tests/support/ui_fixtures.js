@@ -39,6 +39,29 @@ function jobApi() {
         }};
     return api;
 }
+// The server page in general mode, in the order rsk-core::ui lists the operations.
+const generalConfig = {mode:"server", version:"fixture",
+    operations:["lab-setup", "test", "rollback", "repair"].map(action => ({action}))};
+const job = (state, action = null, output = "") => ({state, action, exit_code:null, output});
+
+/** The server's job API: set `job`, `refuse` (a status for every request) or `down`. */
+function maintenanceApi() {
+    const api = {job:job("idle"), refuse:0, down:false, labReady:true, posts:[], polls:0,
+        handle(method, url, body) {
+            if (method === "GET" && url === "/api/job") api.polls++;
+            if (api.down) return [502, {}];
+            if (api.refuse) return [api.refuse, {error:"refused"}];
+            if (url === "/api/status") return [200, {...serverStatus, lab_ready:api.labReady}];
+            if (url === "/api/reports") return [200, serverReports];
+            if (method === "POST") {
+                api.posts.push(JSON.parse(body));
+                // As the server does: a job already running is answered instead of a new one.
+                if (!["running", "overdue"].includes(api.job.state)) api.job = job("running", JSON.parse(body).action);
+            }
+            return [200, api.job];
+        }};
+    return api;
+}
 const serverStatus = {version:"fixture", mode:"Authenticated HTTPS tunnel",
     services:{"rsk-radius":"active", mariadb:"inactive"}, capabilities:{tools:{hostapd:true, eapoltest:false}},
     limitations:["Read-only"]};
@@ -52,4 +75,4 @@ const renderPage = config => source("index.html")
     .replace("__RSK_SCRIPT__", scripts())
     .replace("__RSK_CONFIG__", JSON.stringify(config).replaceAll("<", "\\u003c"));
 
-module.exports = {source, scripts, bundled, build, deploy, controllerConfig, staleTarget, jobApi, serverStatus, serverReports, renderPage};
+module.exports = {source, scripts, bundled, build, deploy, controllerConfig, staleTarget, jobApi, serverStatus, serverReports, generalConfig, job, maintenanceApi, renderPage};

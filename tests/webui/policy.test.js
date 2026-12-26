@@ -28,4 +28,23 @@ const run = {run_id:"0123456789ab", cases:[]};
 assert.equal(call("validRun", run), true);
 for (const bad of [{...run, run_id:"../x"}, {...run, run_id:1}, {...run, cases:"none"}])
     assert.equal(call("validRun", bad), false, JSON.stringify(bad));
+
+const idle = {action:"repair", job:{state:"idle"}, confirmed:true, connected:true, tools:true};
+const state = change => call("maintenanceState", {...idle, ...change});
+assert.deepEqual(state({}), {startDisabled:false, hint:""});
+for (const [change, hint] of [
+    [{confirmed:false}, /勾選確認/],
+    [{job:{state:"running"}}, /進行中/],
+    [{job:{state:"overdue"}}, /超過 30 分鐘/],
+    [{connected:false}, /重新連線中/],
+    [{connected:null, job:null}, /正在連線/],
+    [{action:"test", tools:false}, /先執行「安裝測試工具」/],
+    [{action:"test", tools:undefined}, /正在確認/],
+]) {
+    assert.equal(state(change).startDisabled, true, JSON.stringify(change));
+    assert.match(state(change).hint, hint);
+}
+// Only the test needs the lab tools, and a finished job does not block the next one.
+assert.equal(state({tools:false}).startDisabled, false);
+for (const done of ["done", "failed"]) assert.equal(state({job:{state:done}}).startDisabled, false);
 console.log("PASS: webui policy");

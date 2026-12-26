@@ -4,21 +4,28 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const http = require("node:http");
 const { chromium } = require("playwright");
-const {build, deploy, controllerConfig:config, jobApi, serverStatus, serverReports, renderPage:render} = require("./support/ui_fixtures");
+const {build, deploy, controllerConfig:config, jobApi, serverStatus, serverReports, generalConfig, job, maintenanceApi, renderPage:render} = require("./support/ui_fixtures");
 let mode = "controller", requests = [], serverBad = false;
 const api = jobApi(), posts = api.posts;
+const general = maintenanceApi(), jobHeaders = [];
 const server = http.createServer(async (req,res) => {
     requests.push([req.method,req.url]);
     const reply = (status,payload,type="application/json") => {
         res.writeHead(status,{"Content-Type":type,"Cache-Control":"no-store"});
         res.end(type === "application/json" ? JSON.stringify(payload) : payload);
     };
-    if (req.url === "/") return reply(200,render(mode==="controller"?config:{mode:"server",version:"fixture"}),"text/html");
+    if (req.url === "/") return reply(200,render({controller:config,general:generalConfig}[mode]||{mode:"server",version:"fixture"}),"text/html");
     if (mode==="controller" && req.url==="/api/job") {
         assert.equal(req.headers["x-rsk-token"],config.token);
         const parts=[];
         for await (const chunk of req) parts.push(chunk);
         return reply(...api.handle(req.method,Buffer.concat(parts)));
+    }
+    if (mode==="general") {
+        if (req.url==="/api/job" && req.method==="POST") jobHeaders.push(req.headers);
+        const parts=[];
+        for await (const chunk of req) parts.push(chunk);
+        return reply(...general.handle(req.method,req.url,Buffer.concat(parts)));
     }
     if (mode==="server" && req.method==="GET") {
         if(req.url==="/api/status") return reply(serverBad?503:200,serverStatus);
@@ -90,6 +97,64 @@ const server = http.createServer(async (req,res) => {
         await page.waitForFunction(()=>document.getElementById("notice").textContent.includes("Unable to load"));
         assert.equal(await loc("services").textContent(),"");
         assert.ok(requests.every(([method,url])=>method==="GET"&&url!=="/api/job"));
+        assert.equal(await loc("maintenance-actions").count(),0);
+
+        // General mode: the four operations, their confirmations and a restart of the web service.
+        serverBad=false;
+        mode="general";
+        general.labReady=false;
+        await page.setViewportSize({width:1280,height:900});
+        await page.goto(url);
+        const button=name=>page.getByRole("button",{name,exact:true});
+        const names=["安裝測試工具","執行認證測試","回到上一版","修復服務"];
+        await page.waitForFunction(()=>document.getElementById("maintenance-hint").textContent.includes("先執行"));
+        for (const name of names) assert.equal(await button(name).isDisabled(),true,name);
+        await loc("maintenance-confirm").check();
+        assert.equal(await button("執行認證測試").isDisabled(),true);
+        const finish=async (action,text)=>{
+            general.job=job("done",action,text);
+            await page.waitForFunction(t=>document.getElementById("maintenance-output").textContent===t,text);
+        };
+        const run=async (name,action)=>{
+            await loc("maintenance-confirm").check();
+            await button(name).click();
+            await page.waitForFunction(()=>document.getElementById("maintenance-state").textContent.includes("進行中"));
+            assert.equal(await loc("maintenance-confirm").isChecked(),false);
+            assert.deepEqual(general.posts.at(-1),{action,confirm:true});
+            assert.equal(jobHeaders.at(-1)["x-rsk-request"],"1");
+            // A browser names the page's own origin, which the server compares with Host.
+            assert.equal(jobHeaders.at(-1).origin,url);
+        };
+        general.labReady=true;
+        await run("安裝測試工具","lab-setup");
+        await finish("lab-setup","installed");
+        await run("執行認證測試","test");
+        await finish("test","PASS");
+        await loc("maintenance-confirm").check();
+        const asked=[];
+        page.once("dialog",d=>{asked.push(d.message());return d.dismiss();});
+        await button("回到上一版").click();
+        assert.equal(asked.length,1);
+        assert.equal(general.posts.length,2);
+        page.once("dialog",d=>d.accept());
+        await run("回到上一版","rollback");
+        general.down=true;
+        await page.waitForFunction(()=>document.getElementById("maintenance-hint").textContent.includes("重新連線中"));
+        general.down=false;
+        await finish("rollback","<img src=x onerror=alert(1)>");
+        assert.equal(await loc("maintenance-output").locator("img").count(),0);
+        await run("修復服務","repair");
+        await finish("repair","repaired");
+        assert.equal(await loc("notice").isHidden(),true);
+        await page.setViewportSize({width:375,height:812});
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+        if(process.env.RSK_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.RSK_SCREENSHOT_DIR,"general.png"),fullPage:true});
+        // A refused sign-in ends the polling.
+        general.refuse=401;
+        await page.waitForFunction(()=>document.getElementById("maintenance-hint").textContent.includes("重新登入"));
+        const polls=general.polls;
+        await page.waitForTimeout(3500);
+        assert.equal(general.polls,polls);
         assert.deepEqual(errors,[]);
         console.log("PASS: shared controller/server mode, target policy, consent and password reset, job locking, stale profile, read-only API isolation, safe text rendering, mobile overflow and HTTP error");
     } finally { await browser.close(); }

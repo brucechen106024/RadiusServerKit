@@ -1,4 +1,5 @@
-//! Non-root, read-only Ubuntu management service; Nginx is the authenticated HTTPS ingress.
+//! Non-root Ubuntu management service behind the Nginx HTTPS ingress. It only reads; in general
+//! mode it also passes the fixed operations to `rsk-admin`.
 mod auth;
 mod ops;
 use axum::{
@@ -7,18 +8,48 @@ use axum::{
     response::IntoResponse,
     Json,
 };
+use rsk_core::Mode;
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command, time::Instant};
 const REPORTS: &str = "/var/lib/radiusserverkit/reports";
 const MODE: &str = "/etc/radiusserverkit/mode";
 const HTPASSWD: &str = "/etc/radiusserverkit/web.htpasswd";
-async fn status() -> Json<Value> {
-    let values=tokio::task::spawn_blocking(||{
+/// How the page is reached and what it cannot do, in this mode.
+fn description(mode: Mode) -> (&'static str, [&'static str; 3]) {
+    const MISSING: &str =
+        "SQL users, physical NAS management, virtual wireless and packet decoder not implemented";
+    match mode {
+        Mode::Developer => (
+            "loopback / authenticated HTTPS tunnel",
+            [
+                "Read-only management API in this alpha",
+                "Privileged operations through Windows SSH controller",
+                MISSING,
+            ],
+        ),
+        Mode::General => (
+            "LAN HTTPS / password sign-in",
+            [
+                "Web operations are limited to repair, test, lab setup and rollback",
+                "Other privileged operations through Windows SSH controller",
+                MISSING,
+            ],
+        ),
+    }
+}
+async fn status(mode: Mode) -> Json<Value> {
+    let values=tokio::task::spawn_blocking(move ||{
         let services:serde_json::Map<String,Value>=["rsk-radius","rsk-web","rsk-nginx","mariadb"].iter().map(|s|{
             let state=Command::new("systemctl").args(["is-active",s]).output().map(|x|String::from_utf8_lossy(&x.stdout).trim().to_owned()).unwrap_or_else(|_|"unknown".into());
             (s.to_string(),json!(state))
         }).collect();
-        json!({"version":rsk_core::VERSION,"services":services,"capabilities":rsk_lab::capabilities(),"mode":"loopback / authenticated HTTPS tunnel","limitations":["Read-only management API in this alpha","Privileged operations through Windows SSH controller","SQL users, physical NAS management, virtual wireless and packet decoder not implemented"]})
+        let (reached, limitations) = description(mode);
+        let mut values = json!({"version":rsk_core::VERSION,"services":services,"capabilities":rsk_lab::capabilities(),"mode":reached,"limitations":limitations});
+        // Only the general mode page starts the test, which needs these tools.
+        if mode == Mode::General {
+            values["lab_ready"] = json!(rsk_lab::ready());
+        }
+        values
     }).await.unwrap_or_else(|_|json!({"error":"status worker failed"}));
     Json(values)
 }

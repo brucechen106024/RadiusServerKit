@@ -39,11 +39,22 @@
 </template>
 <template id="server-template">
   <section class="panel"><div class="panel-heading"><h2>Service health</h2></div><div class="grid" id="services"></div></section>
+  <div id="maintenance"></div>
   <section class="panel"><div class="panel-heading"><h2>Virtual lab capabilities</h2></div><div class="grid" id="tools"></div></section>
   <section class="panel"><div class="panel-heading"><h2>Test runs</h2></div>
     <div class="table-wrap"><table><thead><tr><th>Run ID</th><th>Mode</th><th>Status</th><th>Cases</th><th>Report</th></tr></thead><tbody id="runs"></tbody></table></div><div id="detail"></div>
   </section>
   <section class="panel"><div class="panel-heading"><h2>Current limitations</h2></div><ul id="limits"></ul></section>
+</template>
+<template id="maintenance-template">
+  <section class="panel" lang="zh-Hant">
+    <div class="panel-heading"><h2>維護</h2><span class="tag" id="maintenance-state" role="status">正在連線</span></div>
+    <label class="check"><input type="checkbox" id="maintenance-confirm"> 我確認要執行這個操作</label>
+    <div class="actions maintenance-actions" id="maintenance-actions"></div>
+    <p class="muted" id="maintenance-hint"></p>
+    <p id="maintenance-message" role="alert" hidden></p>
+    <pre id="maintenance-output" aria-live="polite"></pre>
+  </section>
 </template>
 <script id="rsk-config" type="application/json">__RSK_CONFIG__</script>
 <script>__RSK_SCRIPT__</script>

@@ -19,6 +19,8 @@ finish(async () => {
     assert.equal((await ui.run('getJson("/x")')).a, 1);
     response = reply(503, {});
     await assert.rejects(ui.run('getJson("/x")'), /503/);
+    // The caller tells a refused sign-in from an outage by the status.
+    await assert.rejects(ui.run('getJson("/x")'), error => error.status === 503);
     ui.run('mount("controller-template", "T", "C", "D", "M"); bindCopy($("copy"), $("output"))');
     ui.id("output").textContent = "shown";
     await ui.id("copy").onclick(); await tick();

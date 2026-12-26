@@ -15,7 +15,8 @@ use serde_json::json;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     path::Path,
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
+    time::Duration,
 };
 
 /// Where `rsk-admin` listens (`apps/rsk-helper/src/admin.rs`).
@@ -26,11 +27,27 @@ const SOCKET: &str = "/run/radiusserverkit/admin.sock";
 const REPLY: u64 = 1 << 20;
 /// The most of a caller's address that is passed on; an address is shorter.
 const ADDRESS: usize = 64;
+/// For each read and write on the socket, and for a request waiting for its turn.
+const WAIT: Duration = Duration::from_secs(10);
 
 type Admin = fn(AdminRequest) -> Result<Job>;
-/// Locked for each request: the service closes connections beyond its limit, which would look
+/// One request at a time: the service closes connections beyond its limit, which would look
 /// like an outage.
-type Service = Arc<Mutex<Admin>>;
+#[derive(Clone)]
+struct Service {
+    turn: Arc<tokio::sync::Mutex<Admin>>,
+    /// How long a request waits for its turn.
+    wait: Duration,
+}
+
+impl Service {
+    fn new(admin: Admin, wait: Duration) -> Self {
+        Self {
+            turn: Arc::new(tokio::sync::Mutex::new(admin)),
+            wait,
+        }
+    }
+}
 
 /// Only an absent file, or one that says `developer`, means that nginx alone checks the password.
 /// Unlike `Mode::read`, anything unclear asks for it here: a wrong guess must not open the page.
@@ -57,7 +74,7 @@ fn exchange(mut stream: impl Read + Write, request: &AdminRequest) -> Result<Job
 #[cfg(unix)]
 fn ask_at(socket: &Path, request: &AdminRequest) -> Result<Job> {
     let stream = std::os::unix::net::UnixStream::connect(socket)?;
-    let wait = Some(std::time::Duration::from_secs(10));
+    let wait = Some(WAIT);
     stream.set_read_timeout(wait)?;
     stream.set_write_timeout(wait)?;
     exchange(stream, request)
@@ -81,14 +98,14 @@ pub fn router(mode: Mode, guard: Guard, admin: Admin) -> Router {
             "/",
             get(move || async move { Html(rsk_core::ui::server(mode)) }),
         )
-        .route("/api/status", get(crate::status))
+        .route("/api/status", get(move || crate::status(mode)))
         .route("/api/reports", get(crate::reports))
         .route("/api/report/{id}", get(crate::report));
     // In developer mode nginx checks the password and the page only reads.
     if mode == Mode::Developer {
         return routes;
     }
-    let service: Service = Arc::new(Mutex::new(admin));
+    let service = Service::new(admin, WAIT);
     let jobs = Router::new()
         .route("/api/job", get(job_status).post(start_job))
         .layer(DefaultBodyLimit::max(4096))
@@ -139,13 +156,14 @@ async fn require_password(
 }
 
 async fn relay(service: Service, request: AdminRequest) -> Response {
-    let answer = tokio::task::spawn_blocking(move || {
-        let admin = service.lock().unwrap_or_else(PoisonError::into_inner);
-        admin(request)
-    })
-    .await
-    .map_err(anyhow::Error::from)
-    .and_then(|answer| answer);
+    // Waited for here, not on a blocking thread: a hung service must not use up that pool.
+    let answer = match tokio::time::timeout(service.wait, service.turn.lock_owned()).await {
+        Ok(admin) => tokio::task::spawn_blocking(move || admin(request))
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|answer| answer),
+        Err(_) => Err(anyhow::anyhow!("still busy with an earlier request")),
+    };
     match answer {
         Ok(job) => Json(job).into_response(),
         Err(cause) => {
@@ -213,7 +231,7 @@ mod tests {
     use std::{
         fs,
         sync::atomic::{AtomicUsize, Ordering},
-        time::{Duration, Instant},
+        time::Instant,
     };
 
     #[test]
@@ -528,6 +546,47 @@ mod tests {
             assert_eq!(caller.await.unwrap(), 200);
         }
         assert_eq!(MOST.load(Ordering::SeqCst), 1);
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_status_describes_how_the_page_is_reached_in_each_mode() {
+        let status = |mode| async move {
+            let server = Server::start(mode, ECHO).await;
+            let (code, response) = server.get("/api/status", &login("right")).await;
+            assert_eq!(code, 200, "{response}");
+            serde_json::from_str::<serde_json::Value>(body_of(&response)).unwrap()
+        };
+        let developer = status(Mode::Developer).await;
+        assert_eq!(developer["mode"], "loopback / authenticated HTTPS tunnel");
+        assert_eq!(
+            developer["limitations"][0],
+            "Read-only management API in this alpha"
+        );
+        assert!(developer.get("lab_ready").is_none(), "{developer}");
+
+        let general = status(Mode::General).await;
+        let text = format!("{} {}", general["mode"], general["limitations"]);
+        for stale in ["loopback", "tunnel", "Read-only"] {
+            assert!(!text.contains(stale), "{text}");
+        }
+        assert_eq!(general["mode"], "LAN HTTPS / password sign-in");
+        // Decides whether the page offers the test.
+        assert!(general["lab_ready"].is_boolean(), "{general}");
+    }
+    /// A hung management service must not collect waiting requests without end.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_request_that_cannot_get_its_turn_is_unavailable() {
+        let service = Service::new(ECHO, Duration::from_millis(50));
+        let held = service.turn.clone().lock_owned().await;
+        let answer = tokio::time::timeout(
+            Duration::from_secs(5),
+            relay(service.clone(), AdminRequest::Status),
+        )
+        .await
+        .expect("still queued");
+        assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
+        drop(held);
+        let answer = relay(service, AdminRequest::Status).await;
+        assert_eq!(answer.status(), StatusCode::OK);
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn developer_mode_reads_without_a_password_and_has_no_jobs() {

@@ -21,7 +21,7 @@ function el(tag, text, cls) {
 }
 async function getJson(url, options) {
     const response = await fetch(url, options);
-    if (!response.ok) throw Error("Request failed (" + response.status + ")");
+    if (!response.ok) throw Object.assign(Error("Request failed (" + response.status + ")"), {status:response.status});
     return response.json();
 }
 /** Copies exactly the shown text, and says when it cannot. */
