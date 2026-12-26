@@ -8,6 +8,8 @@
 ## Update 2026-12-26: second review (read this first)
 A second Codex review, of `c0e693c`, still judged C1–C5 PARTLY met. Six items were fixed in `980a696` (no service block while queueing for the package lock, policy file never overwritten, `eapol_test` in preflight, `check` without `ss`, deadline message with its cause, a test for the lock retry); 182 Rust tests on Windows and the VM, 12 shell blocks, deployed, 19 PASS. The owner decided to record the rest as known limitations (last section of `docs/VALIDATION.md`) and not to request a third review.
 
+After that, `provision` was run on the VM restored to its initial snapshot with `980a696`: all steps, exit 0, `status` PASS, 19 PASS, web 401/401/200. NOT_RUN: password typed in a console, `--browser`, deploy-only (C5) from a snapshot.
+
 ## First review
 A Codex read-only review of `0dc89d1` judged C1–C5 all PARTLY met. The FIXED states below were overstated. Fixed in `c0e693c` (details and limits in the last section of `docs/VALIDATION.md`): held packages, service block held during the lock wait, `apt-get update` lock, redeploy disabling distro services, stage removed on a lost connection, provision swallowing warnings and early failures, `check`/`lab-preflight` passing without tools, remote WebUI hiding unreadable reports, and the missing tests. 182 Rust tests on Windows and the VM, 12 shell blocks, dispatch; deployed, `status` PASS, `test` 19 PASS. `c0e693c` itself has not been reviewed independently. The sections below describe `0dc89d1`.
 
