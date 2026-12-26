@@ -475,19 +475,31 @@ mod tests {
         .unwrap()
         .ensure("keygen")
         .unwrap();
-        let root = std::env::var_os("SystemRoot").unwrap();
-        let some_program = PathBuf::from(root).join("System32").join("whoami.exe");
+        // A program that answers with the passphrase. A copy of a system one says nothing that
+        // tells whether it ran, and the program OpenSSH is given here is an .exe.
+        let source = temp.path().join("answers.rs");
+        fs::write(&source, r#"fn main() { println!("passphrase"); }"#).unwrap();
+        let answers = temp.path().join("answers.exe");
+        capture_deadline(
+            Command::new("rustc").arg(&source).arg("-o").arg(&answers),
+            b"",
+            Duration::from_secs(300),
+        )
+        .unwrap()
+        .ensure("compile the askpass stand-in")
+        .unwrap();
         for folder in ["plain", "with space", "\u{7a7a} \u{767d}"] {
             let folder = temp.path().join(folder);
             fs::create_dir(&folder).unwrap();
             let program = folder.join("radius ctl.exe");
-            fs::copy(&some_program, &program).unwrap();
+            fs::copy(&answers, &program).unwrap();
             let mut cmd = openssh("ssh-keygen").unwrap();
             cmd.arg("-y").arg("-f").arg(&key);
             askpass(&mut cmd, &program, "unused").unwrap();
             let out = capture_deadline(&mut cmd, b"", Duration::from_secs(60)).unwrap();
-            // The program gives no passphrase; what matters is that it could be started.
-            assert!(!out.stderr.contains("ssh_askpass"), "{}", out.stderr);
+            // The key opens only if the program was started and its answer read.
+            assert_eq!(out.exit_code, 0, "{folder:?}: {}", out.stderr);
+            assert!(out.stdout.starts_with("ssh-ed25519 "), "{}", out.stdout);
         }
     }
     #[test]

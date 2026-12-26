@@ -42,6 +42,7 @@ ssh -T user@host "sudo -S -k -p '' -- sh -c 'exec </dev/null; exec \"\$@\"' sh b
 | 重導向輸出時指令像當掉 | 只看 stdin 是終端機就進互動模式，`ssh -t` 的密碼提示跑進檔案 | stdin 與 stdout 都是終端機才互動 |
 | 代理的 shell 找不到 `cargo` | 子行程的 `PATH` 沒有工具鏈目錄 | 見下方 |
 | 從 Git Bash 呼叫 `.bat` 失敗或卡住 | 環境設了 `NoDefaultCurrentDirectoryInExePath`，且 stdin 開著 | 見下方 |
+| 測 askpass 是否被啟動，複製的系統程式沒有任何輸出 | OpenSSH 啟動的 askpass 讀不到 `ssh` 的 stdin；複製出去的 `whoami.exe` 沒有訊息資源，什麼都不印 | 測試時編一支只印出 passphrase 的小程式當 askpass，金鑰解得開才算啟動過（`crates/rsk-ssh/src/enroll.rs`） |
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
