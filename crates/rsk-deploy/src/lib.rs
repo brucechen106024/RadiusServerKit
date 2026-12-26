@@ -13,7 +13,7 @@ use rsk_ssh::{staging, Remote, Ssh};
 use std::path::Path;
 
 /// What `check` reports; it fails when a command is missing that a deployment needs.
-const CHECK: &str = "set -e; cat /etc/os-release; uname -m; uname -r; df -h /; ss -lntu; command -v apt-get; command -v systemctl";
+const CHECK: &str = "set -e; cat /etc/os-release; uname -m; uname -r; df -h /; if command -v ss >/dev/null; then ss -lntu; fi; command -v apt-get; command -v systemctl";
 
 pub fn run_operation(
     target: Target,
@@ -65,7 +65,8 @@ fn operate(ssh: &dyn Remote, op: Operation, project: &Path, auth: &SudoAuth) -> 
                 stage.keep();
             }
             let mut out = match run {
-                Err(error) if lost => return Err(error.context(left)),
+                // One message: the local WebUI shows only the outermost one.
+                Err(error) if lost => bail!("{error:#}; {left}"),
                 run => run?,
             };
             if lost {
@@ -200,6 +201,8 @@ mod dispatch_tests {
             "{error:#}"
         );
         assert!(!expired.called("rm -rf"));
+        // The local WebUI shows only the outermost message: it must say why, too.
+        assert!(error.to_string().contains("timed out"), "{error}");
         let dropped = FakeRemote::new();
         dropped.reply(&install, 255, "");
         let out = run(&dropped, Operation::Deploy, dir.path()).unwrap();
@@ -249,5 +252,9 @@ mod dispatch_tests {
         assert!(check());
         std::fs::remove_file(bin.path().join("systemctl")).unwrap();
         assert!(!check(), "no systemctl");
+        stub("systemctl");
+        // ss comes with iproute2, which the deployment installs.
+        std::fs::remove_file(bin.path().join("ss")).unwrap();
+        assert!(check(), "a host without ss can still be deployed to");
     }
 }

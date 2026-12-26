@@ -47,7 +47,7 @@ pub fn ready() -> bool {
     ready_with(tool_exists)
 }
 fn ready_with(exists: impl Fn(&str) -> bool) -> bool {
-    !missing_prerequisite("wired", exists)
+    !missing_prerequisite("wired", &exists) && exists("eapol_test")
 }
 pub fn run(mode: &str, keep: bool) -> Result<Report> {
     if !["direct", "wired", "wireless"].contains(&mode) {
@@ -139,6 +139,10 @@ mod root_tests {
         assert!(ready_with(|_| true));
         assert!(!ready_with(without("radclient")));
         assert!(!ready_with(without("hostapd")));
+        assert!(
+            !ready_with(without("eapol_test")),
+            "the direct mode runs EAP with it"
+        );
         // Only the wireless mode would need these, and it has no runner.
         assert!(ready_with(without("tshark")));
     }

@@ -14,8 +14,6 @@ systemctl(){ echo "systemctl $* policy=$(state)" >> "$CALLS"; }
 
 expect_status 0 install_packages 1
 grep -q '^apt-get install -y freeradius .*policy=blocked$' "$CALLS" || fail "first install must block service starts"
-# Waiting for another package run must not keep every other service from starting.
-[[ "$(grep -m1 '^apt-get install' "$CALLS")" == 'apt-get install -y -o DPkg::Lock::Timeout=600 policy=none' ]] || fail "the block was up while waiting for the lock"
 [[ ! -e "$POLICY" ]] || fail "policy file left behind"
 called "systemctl disable --now nginx.service policy=none" || fail "the block must end with the install, before services are touched"
 forget; expect_status 0 install_packages 0
@@ -35,8 +33,6 @@ for lab_only in hostapd wpasupplicant nftables tcpdump tshark iputils-ping eapol
 done
 ! grep -q hostapd "$CALLS" || fail "a production install touched hostapd"
 
-# A freshly booted Ubuntu runs its own updates for minutes: wait for the package lock, do not fail.
-grep -q '^apt-get install .*-o DPkg::Lock::Timeout=600' "$CALLS" || fail "a busy package lock would abort the install"
 
 # Distro services that were here before an update are someone's own: leave them alone.
 PRESENT="freeradius nginx"; forget; expect_status 0 install_packages 0
@@ -44,3 +40,24 @@ PRESENT="freeradius nginx"; forget; expect_status 0 install_packages 0
 # An interrupted first install left them behind; they are still ours to switch off.
 rm -f "$POLICY"; forget; expect_status 0 install_packages 1
 called "systemctl disable --now freeradius.service" || fail "distro RADIUS left enabled on a first install"
+
+# A freshly booted Ubuntu runs its own updates for minutes. The install is retried until the lock
+# is free, and no service stays blocked from starting while it waits.
+apt-get(){
+ echo "apt-get $* policy=$(state)" >> "$CALLS"
+ [[ $1 == install ]] || return 0
+ (( $(grep -c '^apt-get install' "$CALLS") > BUSY )) && return 0
+ echo 'E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1 (apt-get)'; return 100
+}
+sleep(){ echo "sleep policy=$(state)" >> "$CALLS"; }
+BUSY=2; rm -f "$POLICY"; forget; expect_status 0 install_packages 1
+[[ $(grep -c '^apt-get install -y freeradius .*-o DPkg::Lock::Timeout=0 policy=blocked$' "$CALLS") == 3 ]] || fail "a busy package lock was not retried"
+[[ $(grep -c '^sleep policy=none$' "$CALLS") == 2 ]] || fail "services stayed blocked while waiting for the lock"
+[[ ! -e "$POLICY" ]] || fail "policy file left behind"
+# A policy file someone creates during the wait is theirs: stop, and leave it as it is.
+sleep(){ echo theirs > "$POLICY"; }
+BUSY=1; forget; expect_status 2 install_packages 1; says "manual review"
+[[ "$(cat "$POLICY")" == theirs ]] || fail "someone else's policy file overwritten or removed"
+rm -f "$POLICY"; ln -s "$TMP/nowhere" "$POLICY"; BUSY=0; forget; expect_status 2 install_packages 1
+[[ -L "$POLICY" && ! -e "$TMP/nowhere" ]] || fail "a linked policy path was written through"
+! grep -q '^apt-get' "$CALLS" || fail "apt ran before the policy path was refused"
