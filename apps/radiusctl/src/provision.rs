@@ -15,6 +15,13 @@ const STEPS: [Operation; 7] = [
     Operation::Status,
 ];
 
+/// The names of the steps a run reports, in order.
+pub(crate) fn step_names() -> impl Iterator<Item = &'static str> {
+    ["verify", "enroll"]
+        .into_iter()
+        .chain(STEPS.iter().map(|op| op.action()))
+}
+
 /// What a run that ended at `at` did and did not do.
 fn halted(done: &[&str], at: &str, rest: &[Operation]) -> String {
     let list = |names: Vec<&str>| {
@@ -67,7 +74,6 @@ pub(crate) enum Login {
     /// OpenSSH asks on the terminal.
     Console,
     /// With the sudo password, for a caller that has no terminal.
-    #[cfg_attr(not(test), allow(dead_code))] // Made by the local web page.
     Password,
 }
 
@@ -339,6 +345,11 @@ mod tests {
         "step status",
     ];
 
+    #[test]
+    fn the_listed_steps_are_the_reported_ones() {
+        let listed: Vec<_> = step_names().map(|name| format!("step {name}")).collect();
+        assert_eq!(listed, EVERY_STEP);
+    }
     #[test]
     fn each_step_is_reported_then_the_installation_and_the_end() {
         assert_eq!(events(backend(), Login::Console).unwrap(), 0);

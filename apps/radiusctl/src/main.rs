@@ -98,10 +98,8 @@ struct Backend {
     /// Enrolls the deployment target, answering its login with the sudo password.
     enroll_password: fn(Target, &SudoAuth) -> Result<()>,
     /// How the web page is reached; the flag says whether this was the first installation.
-    #[allow(dead_code)] // Read by the local web page.
     access: fn(Target, &SudoAuth, bool) -> Result<WebAccess>,
     /// The host key a server offers, before it is trusted.
-    #[allow(dead_code)] // Read by the local web page.
     fingerprint: fn(&str, &str, u16) -> Result<String>,
 }
 const BACKEND: Backend = Backend {
