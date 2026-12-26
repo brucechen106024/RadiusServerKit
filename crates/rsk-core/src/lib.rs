@@ -1,8 +1,10 @@
 //! Shared contracts and operation restrictions. No Python runtime.
 use rand::{rngs::OsRng, RngCore};
 
+mod admin;
 mod command;
 mod files;
+mod mode;
 mod operation;
 mod process;
 mod report;
@@ -11,8 +13,10 @@ mod target;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod ui;
+pub use admin::{AdminRequest, Job, JobState};
 pub use command::{capture, capture_input, Outcome};
 pub use files::{path_str, set_mode, sha256_file};
+pub use mode::Mode;
 pub use operation::Operation;
 pub use process::{capture_deadline, status_deadline};
 pub use report::{aggregate, Case, Report, Status};

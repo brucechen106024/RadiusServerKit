@@ -59,6 +59,13 @@ impl Operation {
             Self::Check | Self::Status | Self::Report | Self::LabPreflight
         )
     }
+    /// Offered on the server's own web page in general mode.
+    pub fn web_maintenance(self) -> bool {
+        matches!(
+            self,
+            Self::LabSetup | Self::Test | Self::Rollback | Self::Repair
+        )
+    }
     pub fn privileged(self) -> bool {
         !matches!(self, Self::Check | Self::Status | Self::BuildLinux)
     }
@@ -94,6 +101,15 @@ mod tests {
             ["check", "status", "build-linux"]
         );
         assert_eq!(pick(Operation::uses_build_profile), ["build-linux"]);
+    }
+    #[test]
+    fn only_maintenance_operations_are_offered_on_the_web() {
+        let web: Vec<&str> = Operation::ALL
+            .iter()
+            .filter(|op| op.web_maintenance())
+            .map(|op| op.action())
+            .collect();
+        assert_eq!(web, ["lab-setup", "test", "rollback", "repair"]);
     }
     #[test]
     fn lab_setup_installs_only_after_confirmation() {
