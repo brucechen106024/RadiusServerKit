@@ -150,3 +150,11 @@ sudo python3 -c 'import fcntl,time; f=open("/var/lib/dpkg/lock-frontend","w"); f
 ## 切換模式時，舊行程還在用舊設定
 
 `systemctl enable --now` 不會重啟已在執行的服務。同時啟動 nginx 和網頁服務，會讓不驗密碼的新 nginx 設定接到仍在開發者模式的 `rsk-server`。先停 nginx、重啟網頁服務、確認未帶密碼得到 401，最後才啟動 nginx（`scripts/lib/health.sh` 的 `restart_units`；`rsk-nginx.service` 的 `ExecStartPre` 在開機時做同樣檢查）。
+
+## 互動部署問了兩次 sudo 密碼
+
+首次安裝一般模式時，`deploy` 在終端機（互動模式）裝完後，會再開一個新的 `ssh -t` 連線讀初始密碼檔（`crates/rsk-deploy/src/welcome.rs`）。這是另一個終端機工作階段，sudo 預設不沿用前一個的授權，所以再問一次，不是密碼打錯。互動模式下控制端沒有密碼可重用。`provision` 開頭收一次密碼、之後都經 stdin 交給 sudo，不會問第二次。
+
+## 同源檢查下，網頁自己的 `POST` 也被擋
+
+回應帶 `Referrer-Policy: no-referrer` 時，`fetch` 設 `mode:"same-origin"` 會讓瀏覽器送出 `Origin: null`，伺服器比對 `Origin` 與 `Host` 就拒絕（403）。用 `fetch` 預設的 mode（`webui/js/server.js`）。

@@ -6,8 +6,23 @@
 
 **Getting started:** [docs/QUICK_START.md](docs/QUICK_START.md) (繁體中文): one-command install, parameters, local and remote web UI.
 
+## Two modes
+| | `general` (default for a new installation) | `developer` |
+|---|---|---|
+| Server web page | HTTPS 443 for private IPv4 networks (`10/8`, `172.16/12`, `192.168/16`) | the server itself only (SSH tunnel) |
+| Page can | read, and run `repair`, `test`, `lab-setup`, `rollback` | read only |
+| `rsk-admin` service | runs | not installed |
+
+`provision`, `deploy` and `update` take `--general` or `--developer`. Without a flag an installed server keeps its mode, and an installation from before there were modes stays `developer`: redeploying does not open the network. RADIUS binds loopback in both modes.
+
+    provision.bat --confirm
+    deploy.bat --confirm --interactive --developer
+    update.bat --confirm --interactive --general
+
+After a general mode deployment the controller prints `https://<server>`; on a first installation in a terminal it also shows the initial password once (an interactive `deploy` asks for the sudo password a second time to read it). The certificate is self-signed, so browsers warn.
+
 ## Differences from original plan
-- UI decision B (2026-12-25): a single WebUI frontend, with Windows controller and Ubuntu read-only modes. CLI/BAT remain. Slint and radiusstudio.exe are removed.
+- UI decision B (2026-12-25): a single WebUI frontend, with Windows controller and Ubuntu server pages (read-only in developer mode, four fixed operations in general mode). CLI/BAT remain. Slint and radiusstudio.exe are removed.
 - OpenSSH / SFTP command adapter replaces planned russh in this source alpha, so first password entry happens in the terminal. No password argument, no plaintext storage. Native Rust SSH library may be added after real validation.
 - Build and deployment hosts have individual saved profiles; one Ubuntu 24.04 machine may serve both. Linux builds on the remote host, downloads binaries, verifies SHA-256.
 - Existing Python alpha is preserved separately, not shipped as a runtime dependency. Do not update Python alpha in place with this release.
@@ -74,7 +89,7 @@ Linux output: bin/linux/x86_64, rsk-server and rsk-helper plus Cargo.lock and ma
 - open_studio.bat: compatibility wrapper calling open_webui.bat; no separate GUI executable. Do not run old radiusstudio.exe from earlier builds.
 - Both environments embed webui/index.html, styles.css and js/*.js through rsk-core::ui at compile time. There is no Node runtime or frontend build step. The mode and operation policy come from Rust, not from URL parameters. For development, run `node tests/run.js` (Node only); its optional `--browser` check requires Playwright and Chromium (set CHROMIUM if using a system browser). See docs/UI_UNIFICATION.md.
 - radius.bat tunnel: authenticated SSH tunnel from local 8443 to remote loopback HTTPS 443. Verify and trust server TLS certificate independently, then visit https://localhost:8443. Obtain initial admin password via authorized Ubuntu console command `sudo cat /etc/radiusserverkit/admin-initial-password`; set new password with `sudo htpasswd -B /etc/radiusserverkit/web.htpasswd admin`, remove initial password file. Do not skip certificate validation.
-- Ubuntu UI is read-only in this alpha, reporting services, capabilities, JSON reports; privileged operations via Windows SSH.
+- Ubuntu UI reports services, capabilities and JSON reports. It is read-only in developer mode; in general mode it also runs the four operations above through `rsk-admin`, a root service that accepts only those names over a local Unix socket. Everything else goes through Windows SSH.
 
 ## Lab
     radius.bat lab-preflight --interactive
@@ -100,7 +115,7 @@ Helper subcommands: pki-init-ca, pki-csr, pki-sign, pki-crl, pki-revoke, pki-ver
 
 ## Lifecycle limitations
 An existing `raddb` is preserved on update. Installs made before 2026-12-25 may listen on `[::]:1812`; the installer now fails on this, and the `ipv6addr` line in `raddb/sites-available/default` must be set to `::1`.
-Install/update versioned releases, preserve configuration. Nginx and RADIUS bind loopback; managed application should not be exposed directly. MariaDB installed but not yet used for RADIUS SQL auth. Update uploads whole release, not binary delta. Rollback app pointer only; not a transactional package/schema rollback. Uninstall removes owned service units but preserves application/data/packages. Reset and orphan cleanup intentionally blocked. Production physical NAS enrollment and full management unavailable.
+Install/update versioned releases, preserve configuration. RADIUS binds loopback; Nginx binds loopback in developer mode and port 443 for private networks in general mode. The managed application should not be exposed to the internet. MariaDB installed but not yet used for RADIUS SQL auth. Update uploads whole release, not binary delta. Rollback app pointer only; not a transactional package/schema rollback. Uninstall removes owned service units but preserves application/data/packages. Reset and orphan cleanup intentionally blocked. Production physical NAS enrollment and full management unavailable.
  
 ## Packaging
 package_source.bat creates source ZIP without local state or binaries; the optional public example is included only when present. package_product.bat requires Windows binaries and verifies the Linux manifest before packaging. The installer retains the manifest and Cargo.lock in the new release. Product archive may only be distributed once compile, security and real integration gates pass. Python alpha.1 remains a reference in the prior separate artifact.

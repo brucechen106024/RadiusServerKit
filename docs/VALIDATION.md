@@ -208,7 +208,26 @@ VM 還原到初始快照（沒有產品目錄與套件，只開 SSH，剛開機�
 - 使用者在 Windows 主控台執行 `provision.bat --confirm`，輸入一次 sudo 密碼，八個步驟完成，`Installed and tested.`。
 - `node tests/run.js --browser` 在 Windows 通過（Playwright 裝在版本庫外，使用系統的 Google Chrome）。
 
-## 一般模式切換的已知限制（尚未實機驗收）
+## 2026-12-26 一般模式（功能 commit `36e4b60`..`235432b`，Ubuntu 24.04 測試 VM）
 
-- 切換到一般模式途中被 `SIGKILL` 或斷電，不會自動還原；需指定要的模式重新部署。
-- 在一般模式的伺服器上安裝比模式功能更舊的版本後，需執行 `sudo chown root:www-data /etc/radiusserverkit/web.htpasswd`，而且 `rsk-admin` 仍保持啟用。
+實機結果：
+
+- 既有的開發者模式安裝，不加參數重新部署後維持開發者模式，只聽本機。
+- `deploy --general`：對外只多開 443，RADIUS 仍只聽本機；網頁的四個按鈕在真正的 Chrome 都成功。
+- 安全檢查：未登入 401；密碼錯 5 次後 429，偽造 `X-Real-IP` 也一樣；跨來源 `POST` 403；要求 `uninstall` 回 400；非 `rskweb` 帳號連不上管理 socket。
+- 重開機後服務恢復。
+- 回到沒有網頁登入功能的舊版：網頁上拒絕；命令列回版後只聽本機、仍需密碼、沒有 `rsk-admin`。
+- 從該舊版重新部署一般模式成功。
+- 刻意讓部署在 RADIUS 設定檢查失敗：一般模式完整保留，沒有殘留。
+
+尚未完成：還原乾淨快照後的最後一次 `provision`（含網址與初始密碼顯示）待做。
+
+### 已知限制
+
+- 一般模式只支援 IPv4。
+- 私有網段允許清單不含 VPN／CGNAT 使用的範圍。
+- 不能從網頁改密碼。
+- 安裝時 RADIUS 設定檢查失敗，`freeradius` 的輸出被丟掉（`scripts/install.sh` 導向 `/dev/null`），使用者看不到原因。
+- 命令列回版會印出整份 `freeradius -XC` 輸出。
+- 切換到一般模式途中被 `SIGKILL` 或斷電，不會自動還原；需指定要的模式重新部署。（未實機驗收）
+- 在一般模式的伺服器上安裝比模式功能更舊的版本後，需執行 `sudo chown root:www-data /etc/radiusserverkit/web.htpasswd`，而且 `rsk-admin` 仍保持啟用。（未實機驗收）
