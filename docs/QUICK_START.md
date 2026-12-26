@@ -17,11 +17,54 @@
 **伺服器（Ubuntu 24.04）**
 
 - 能用密碼 SSH 登入，帳號有 `sudo` 權限，可以連到套件庫。
-- 在伺服器主控台查出 SSH 主機指紋，之後連線用它確認沒有連錯機器：
+- 接下來需要三個值：**帳號、IP、SSH 指紋**。照下面的步驟取得。
+
+#### 取得帳號、IP、指紋
+
+**步驟 1：打開伺服器的主控台。** 也就是直接坐在那台機器前的畫面：虛擬機就打開 VMware（或 Hyper-V、VirtualBox）裡該虛擬機的視窗，用你安裝 Ubuntu 時建立的帳號密碼登入。桌面版再按 `Ctrl+Alt+T` 開終端機。
+
+**步驟 2：在主控台依序輸入**
 
 ```bash
+whoami
+hostname -I
 sudo ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
+
+| 指令 | 看到的內容（範例） | 要記下的部分 |
+|---|---|---|
+| `whoami` | `alice` | 帳號：整個字 |
+| `hostname -I` | `192.168.1.20` | IP：有多個時，選和你的 Windows 同網段的那個 |
+| `sudo ssh-keygen …` | `256 SHA256:AbC123…（共 43 個字）… root@ubuntu (ED25519)` | 指紋：從 `SHA256:` 開始，到下一個空白之前 |
+
+`sudo` 會要求輸入密碼，打字時畫面不顯示是正常的。
+
+如果第三個指令說找不到檔案，或之後 Windows 連不上，代表還沒裝 SSH 服務：
+
+```bash
+sudo apt update
+sudo apt install -y openssh-server
+```
+
+**步驟 3：在 Windows 取得可以複製的指紋。** 主控台的文字通常不能直接複製，43 個字手打很容易錯。在 Windows 命令提示字元執行（換成剛才的 IP）：
+
+```bat
+ssh-keyscan -t ed25519 192.168.1.20 | ssh-keygen -lf -
+```
+
+沒有任何輸出時，改用：
+
+```bat
+ssh -v -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=NUL nobody@192.168.1.20 exit 2>&1 | findstr /C:"Server host key"
+```
+
+（第二個指令會登入失敗，這是預期的，只是為了讓它印出指紋。）
+
+**步驟 4：比對。** Windows 上的指紋必須和主控台顯示的**完全相同**。相同就複製 Windows 的那一串使用；不同就停下來，代表連到的不是你的伺服器（常見原因是 IP 打錯）。
+
+不要跳過主控台那一步：只用 Windows 查到的值，無法確認對方就是你的機器。
+
+還原虛擬機快照後指紋不變；重灌系統後會變，要重新查一次。
 
 **Windows**
 
@@ -170,7 +213,7 @@ build_release.bat --all
 
 開發與驗收時實際用過的指令。自動化時由腳本提供密碼的地方，這裡改成由你輸入。
 
-**先設定一次**（命令提示字元；換成你的值）
+**先設定一次**（命令提示字元；換成你的值，怎麼取得見第 1 節。指紋整串貼上，例如 `set RSK_FP=SHA256:AbC123…`，不要保留「指紋」兩個字）
 
 ```bat
 set RSK_HOST=伺服器IP
