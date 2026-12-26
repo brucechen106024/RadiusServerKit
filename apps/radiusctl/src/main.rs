@@ -87,6 +87,12 @@ struct Backend {
     /// What provision has to say besides the step names: warnings and where it stopped.
     say: fn(&str),
     execute: Execute,
+    /// Whether nothing is installed on the server yet; asked before a deployment.
+    first_install: fn(Target) -> Result<bool>,
+    /// What to tell the user about the web page after a deployment.
+    welcome: fn(Target, &SudoAuth, bool, bool) -> Result<Vec<String>>,
+    /// Prints on standard output, the only place the initial web password may go.
+    show: fn(&str),
 }
 const BACKEND: Backend = Backend {
     profile: load_profile,
@@ -95,6 +101,12 @@ const BACKEND: Backend = Backend {
     prompt: || SudoPassword::new(rpassword::prompt_password("sudo password: ")?.into_bytes()),
     say: |line| eprintln!("{line}"),
     execute: rsk_deploy::run_operation,
+    first_install: |target| rsk_deploy::is_first_install(&Ssh::new(target)?),
+    welcome: |target, auth, first, terminal| {
+        let host = target.host.clone();
+        rsk_deploy::welcome(&Ssh::new(target)?, auth, &host, first, terminal)
+    },
+    show: |line| println!("{line}"),
 };
 
 #[tokio::main]
@@ -147,6 +159,21 @@ fn cli_auth(
     } else {
         SudoAuth::NonInteractive
     })
+}
+/// After a successful deployment: what the user needs to open the web page.
+fn announce(backend: Backend, target: Target, auth: &SudoAuth, first: bool, terminal: bool) {
+    match (backend.welcome)(target, auth, first, terminal) {
+        Ok(lines) => {
+            // Without a terminal standard output is left to the results, which may be parsed.
+            let print = if terminal { backend.show } else { backend.say };
+            for line in lines {
+                print(&line);
+            }
+        }
+        Err(_) => (backend.say)(
+            "The deployment succeeded, but the server could not be asked for its web address.",
+        ),
+    }
 }
 /// Commands that run here rather than as a remote operation.
 fn handled_locally(action: &str) -> bool {
@@ -215,7 +242,14 @@ async fn run_with(
                     stdin,
                 )?
             };
-            provision::run(backend, &cli.project, target, auth, mode)
+            provision::run(
+                backend,
+                &cli.project,
+                target,
+                auth,
+                mode,
+                stdout_is_terminal,
+            )
         }
         "webui" => {
             local::start(cli.project).await?;
@@ -239,15 +273,19 @@ async fn run_with(
                 stdout_is_terminal,
                 stdin,
             )?;
-            let result = (backend.execute)(
-                (backend.profile)(op.uses_build_profile())?,
-                op,
-                &cli.project,
-                cli.confirm,
-                auth,
-                mode,
-            )?;
+            let target = (backend.profile)(op.uses_build_profile())?;
+            // Looked at before the deployment changes it, and only for one that will run: an
+            // unconfirmed one is refused before anything connects.
+            let deploys = matches!(op, Operation::Deploy | Operation::Update) && cli.confirm;
+            let after = deploys.then(|| {
+                let first = (backend.first_install)(target.clone()).unwrap_or(false);
+                (target.clone(), auth.for_step(op), first)
+            });
+            let result = (backend.execute)(target, op, &cli.project, cli.confirm, auth, mode)?;
             println!("{}", serde_json::to_string_pretty(&result)?);
+            if let (Some((target, auth, first)), 0) = (after, result.exit_code) {
+                announce(backend, target, &auth, first, stdout_is_terminal);
+            }
             Ok(if result.exit_code == 0 { 0 } else { 1 })
         }
     }
@@ -369,10 +407,104 @@ mod tests {
             verify: |_| panic!("nothing may be verified"),
             enroll: |_| panic!("nothing may be enrolled"),
             prompt: || panic!("nothing may be asked"),
-            say: |_| (),
+            say: |line| log(format!("say {line}")),
             execute,
+            first_install: |target| {
+                log(format!("first_install {}", target.host));
+                Ok(true)
+            },
+            welcome: |target, auth, first, terminal| {
+                log(format!(
+                    "welcome {} {first} {terminal} {}",
+                    target.host,
+                    how(auth)
+                ));
+                Ok(vec!["the address".into()])
+            },
+            show: |line| log(format!("show {line}")),
         };
-        run_with(cli, backend, MustNotRead, false, false).await
+        run_with(cli, backend, MustNotRead, TERMINAL.get(), TERMINAL.get()).await
+    }
+    thread_local! {
+        static LOG: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        static TERMINAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    fn log(entry: String) {
+        LOG.with(|log| log.borrow_mut().push(entry));
+    }
+    fn logged() -> Vec<String> {
+        LOG.with(|log| log.take())
+    }
+    fn how(auth: &SudoAuth) -> &'static str {
+        match auth {
+            SudoAuth::Interactive => "interactive",
+            SudoAuth::NonInteractive => "-n",
+            SudoAuth::Password(_) => "password",
+        }
+    }
+    /// A deployment that ends with this exit code.
+    fn ended(exit_code: i32) -> Result<Outcome> {
+        Ok(Outcome {
+            exit_code,
+            stdout: String::new(),
+            stderr: String::new(),
+        })
+    }
+    const DEPLOYS: Execute = |_, op, _, _, _, _| {
+        log(op.action().into());
+        ended(0)
+    };
+    #[tokio::test]
+    async fn a_deployment_is_followed_by_what_to_do_next() {
+        for op in ["deploy", "update"] {
+            for (terminal, auth, printed) in [(true, "interactive", "show"), (false, "-n", "say")] {
+                TERMINAL.set(terminal);
+                assert_eq!(dispatch(&[op, "--confirm"], DEPLOYS).await.unwrap(), 0);
+                assert_eq!(
+                    logged(),
+                    [
+                        "first_install 192.0.2.1".to_string(),
+                        op.to_string(),
+                        format!("welcome 192.0.2.1 true {terminal} {auth}"),
+                        // Without a terminal standard output is left to the result.
+                        format!("{printed} the address"),
+                    ]
+                );
+            }
+        }
+    }
+    #[tokio::test]
+    async fn only_a_successful_deployment_says_anything() {
+        let fails: Execute = |_, _, _, _, _, _| ended(2);
+        assert_eq!(dispatch(&["deploy", "--confirm"], fails).await.unwrap(), 1);
+        assert_eq!(logged(), ["first_install 192.0.2.1"]);
+        assert_eq!(dispatch(&["status"], DEPLOYS).await.unwrap(), 0);
+        assert_eq!(
+            dispatch(&["repair", "--confirm"], DEPLOYS).await.unwrap(),
+            0
+        );
+        assert_eq!(logged(), ["status", "repair"]);
+        // An unconfirmed deployment is refused before anything connects.
+        dispatch(&["deploy"], DEPLOYS).await.unwrap();
+        assert_eq!(logged(), ["deploy"]);
+    }
+    #[tokio::test]
+    async fn a_welcome_that_fails_leaves_the_deployment_successful() {
+        let backend = Backend {
+            profile: PROFILES,
+            execute: DEPLOYS,
+            first_install: |_| bail!("unreachable"),
+            welcome: |_, _, first, _| bail!("unreachable {first}"),
+            say: |line| log(line.into()),
+            show: |_| panic!("nothing to show"),
+            ..BACKEND
+        };
+        let cli = Cli::try_parse_from(["radiusctl", "deploy", "--confirm"]).unwrap();
+        let code = run_with(cli, backend, MustNotRead, true, true).await;
+        assert_eq!(code.unwrap(), 0);
+        let logged = logged();
+        assert_eq!(logged[0], "deploy");
+        assert!(logged[1].contains("deployment succeeded"), "{logged:?}");
     }
     const NEVER: Execute = |_, _, _, _, _, _| panic!("nothing may run");
     /// Ends the run by saying which mode the operation was given.
@@ -485,6 +617,7 @@ mod tests {
             prompt: || bail!("asked"),
             say: |_| (),
             execute: NEVER,
+            ..BACKEND
         };
         let cli = Cli::try_parse_from(["radiusctl", "provision"].iter().chain(args)).unwrap();
         match run_with(cli, backend, stdin, terminal, terminal).await {
@@ -544,6 +677,9 @@ mod tests {
                     stderr: String::new(),
                 }),
             },
+            first_install: |_| Ok(false),
+            welcome: |_, _, _, _| Ok(Vec::new()),
+            show: |_| (),
         };
         let cli = Cli::try_parse_from(["radiusctl", "provision", "--confirm"]).unwrap();
         let error = run_with(cli, backend, MustNotRead, true, true)
@@ -568,6 +704,9 @@ mod tests {
                     stderr: String::new(),
                 }),
             },
+            first_install: |_| Ok(false),
+            welcome: |_, _, _, _| Ok(Vec::new()),
+            show: |_| (),
         };
         let args = ["radiusctl", "provision", "--confirm", "--general"];
         let cli = Cli::try_parse_from(args).unwrap();

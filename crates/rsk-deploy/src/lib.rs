@@ -3,6 +3,7 @@ mod archive;
 mod linux_build;
 mod manifest;
 mod release;
+mod welcome;
 use anyhow::{bail, Result};
 use archive::send_verified;
 use linux_build::build_on;
@@ -11,6 +12,7 @@ use release::stage_release;
 use rsk_core::{Mode, Operation, Outcome, SudoAuth, Target};
 use rsk_ssh::{staging, Remote, Ssh};
 use std::path::Path;
+pub use welcome::{is_first_install, welcome};
 
 /// What `check` reports; it fails when a command is missing that a deployment needs.
 const CHECK: &str = "set -e; cat /etc/os-release; uname -m; uname -r; df -h /; if command -v ss >/dev/null; then ss -lntu; fi; command -v apt-get; command -v systemctl";
@@ -209,6 +211,24 @@ mod dispatch_tests {
                 format!("sudo timeout bash {STAGE}/scripts/install.sh {STAGE} {word} radius.lab");
             assert!(remote.calls().contains(&install), "{:?}", remote.calls());
         }
+    }
+    #[test]
+    fn the_mode_and_the_host_reach_the_installer_from_the_entry_point() {
+        let dir = project();
+        let remote = FakeRemote::new();
+        run_with(
+            || Ok(&remote),
+            Operation::Deploy,
+            dir.path(),
+            true,
+            SudoAuth::NonInteractive,
+            Some(Mode::General),
+            "radius.lab",
+        )
+        .unwrap();
+        let install =
+            format!("sudo timeout bash {STAGE}/scripts/install.sh {STAGE} general radius.lab");
+        assert!(remote.calls().contains(&install), "{:?}", remote.calls());
     }
     #[test]
     fn nothing_is_installed_when_a_step_before_it_fails() {

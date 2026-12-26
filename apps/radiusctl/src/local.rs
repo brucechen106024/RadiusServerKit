@@ -210,6 +210,10 @@ mod tests {
                 stderr: String::new(),
             }),
         },
+        // The page is not a terminal: it never asks about an installation or shows its password.
+        first_install: |_| panic!("the web page does not look for a first installation"),
+        welcome: |_, _, _, _| panic!("the web page shows no welcome"),
+        show: |_| panic!("the web page shows nothing"),
     };
 
     /// A running server and the job state it reports.

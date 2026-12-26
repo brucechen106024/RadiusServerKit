@@ -1,5 +1,5 @@
 //! One command for a whole installation: enroll, deploy and test, stopping at the first failure.
-use crate::Backend;
+use crate::{announce, Backend};
 use anyhow::{Context, Result};
 use rsk_core::{Mode, Operation, Outcome, SudoAuth, Target};
 use std::path::Path;
@@ -51,6 +51,7 @@ pub(crate) fn run(
     target: Target,
     auth: SudoAuth,
     mode: Option<Mode>,
+    terminal: bool,
 ) -> Result<u8> {
     // Before anything on the host changes: a stale build would only fail at the deployment.
     (backend.verify)(project).with_context(|| {
@@ -62,11 +63,37 @@ pub(crate) fn run(
     })?;
     println!("== enroll");
     (backend.enroll)(target.clone()).with_context(|| halted(&[], "enroll", &STEPS))?;
+    let mut installed = None;
+    let result = steps(backend, project, &target, &auth, mode, &mut installed);
+    // Also when a later step failed: the next run is no longer a first installation.
+    if let Some(first) = installed {
+        announce(backend, target, &auth, first, terminal);
+    }
+    result
+}
+
+/// Runs `STEPS`. `installed` is set once the deployment succeeded, to whether it was the first.
+fn steps(
+    backend: Backend,
+    project: &Path,
+    target: &Target,
+    auth: &SudoAuth,
+    mode: Option<Mode>,
+    installed: &mut Option<bool>,
+) -> Result<u8> {
+    let mut first = false;
     for (at, op) in STEPS.into_iter().enumerate() {
         println!("== {}", op.action());
+        if op == Operation::Deploy {
+            // Not knowing only means that the password is not shown.
+            first = (backend.first_install)(target.clone()).unwrap_or(false);
+        }
         let mode = mode.filter(|_| op == Operation::Deploy);
         let result = (backend.execute)(target.clone(), op, project, true, auth.for_step(op), mode)
             .with_context(|| stopped(at))?;
+        if op == Operation::Deploy && result.exit_code == 0 {
+            *installed = Some(first);
+        }
         for line in warnings(&result) {
             (backend.say)(line);
         }
@@ -133,6 +160,19 @@ mod tests {
                 log(format!("{} {confirm} {auth}{mode}", op.action()));
                 outcome(0)
             },
+            first_install: |_| {
+                log("first_install".into());
+                Ok(true)
+            },
+            welcome: |target, auth, first, terminal| {
+                let auth = match auth {
+                    SudoAuth::Password(p) => String::from_utf8_lossy(&p.line()).trim().to_string(),
+                    _ => "no password".into(),
+                };
+                log(format!("welcome {} {first} {terminal} {auth}", target.host));
+                Ok(vec!["the address".into()])
+            },
+            show: |line| log(format!("show {line}")),
         }
     }
     fn password() -> SudoAuth {
@@ -145,6 +185,7 @@ mod tests {
             rsk_core::testing::target(),
             password(),
             None,
+            true,
         )
     }
 
@@ -157,12 +198,15 @@ mod tests {
                 "verify kit",
                 "enroll 192.0.2.1",
                 "check true -n",
+                "first_install",
                 "deploy true pw",
                 "status true -n",
                 "lab-setup true pw",
                 "lab-preflight true pw",
                 "test true pw",
                 "status true -n",
+                "welcome 192.0.2.1 true true pw",
+                "show the address",
             ]
         );
     }
@@ -170,7 +214,7 @@ mod tests {
     fn only_the_deployment_is_told_the_mode() {
         let target = rsk_core::testing::target();
         let mode = Some(Mode::Developer);
-        run(backend(), Path::new("kit"), target, password(), mode).unwrap();
+        run(backend(), Path::new("kit"), target, password(), mode, false).unwrap();
         let told: Vec<_> = calls()
             .into_iter()
             .filter(|call| call.ends_with(" developer"))
@@ -187,7 +231,31 @@ mod tests {
             ..backend()
         };
         assert_eq!(provision(failing).unwrap(), 1);
-        assert_eq!(calls()[2..], ["check", "deploy"]);
+        // Nothing was installed, so there is nothing to say about it.
+        assert_eq!(calls()[2..], ["check", "first_install", "deploy"]);
+    }
+    #[test]
+    fn the_address_is_told_even_when_a_step_after_the_deployment_fails() {
+        // The next run is no longer a first installation: this is the only chance.
+        let failing = Backend {
+            execute: |_, op, _, _, _, _| match op {
+                Operation::LabSetup => bail!("lost"),
+                _ => outcome(0),
+            },
+            ..backend()
+        };
+        let exits = Backend {
+            execute: |_, op, _, _, _, _| outcome(i32::from(op == Operation::Test)),
+            ..backend()
+        };
+        for stopped in [failing, exits] {
+            CALLS.with(|calls| calls.borrow_mut().clear());
+            assert_ne!(provision(stopped).ok(), Some(0));
+            assert_eq!(
+                calls()[calls().len() - 2..],
+                ["welcome 192.0.2.1 true true pw", "show the address"]
+            );
+        }
     }
     thread_local! {
         static FAIL_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -199,6 +267,8 @@ mod tests {
                 log(op.action().into());
                 outcome(i32::from(calls().len() == FAIL_AT.get() + 3))
             },
+            first_install: |_| Ok(false),
+            welcome: |_, _, _, _| Ok(Vec::new()),
             ..backend()
         };
         for at in 0..STEPS.len() {
