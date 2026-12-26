@@ -1,0 +1,172 @@
+# RadiusServerKit 快速上手
+
+適用版本：0.2.0-alpha.1（Alpha，尚未可用於正式環境）。控制端是 Windows，伺服器是 Ubuntu 24.04 x86_64。
+
+## 先知道目前能做什麼
+
+| 可以 | 還不行 |
+|---|---|
+| 一鍵部署 FreeRADIUS、nginx、MariaDB 與管理網頁 | 讓實體交換器或 AP 連上來認證（RADIUS 只聽本機） |
+| 在伺服器內跑直接認證與有線 802.1X 實驗，看報告 | 管理使用者、NAS、群組、計費 |
+| 查看服務狀態、修復、回復版本、移除服務 | 無線實驗、VLAN、CoA |
+
+下文的 `伺服器IP`、`帳號`、`指紋` 換成你自己的值。指令在專案根目錄的「命令提示字元」執行；PowerShell 要在前面加 `.\`。
+
+## 1. 準備
+
+**伺服器（Ubuntu 24.04）**
+
+- 能用密碼 SSH 登入，帳號有 `sudo` 權限，可以連到套件庫。
+- 在伺服器主控台查出 SSH 主機指紋，之後連線用它確認沒有連錯機器：
+
+```bash
+sudo ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+**Windows**
+
+- 要有「OpenSSH 用戶端」選用功能。
+- 要有 `bin\windows\radiusctl.exe` 和 `bin\linux\x86_64\`。沒有的話看最後一節「自己編譯」。
+
+## 2. 設定參數
+
+**不需要編輯任何設定檔。** `config\` 底下的檔案產品不會讀取，連線資料用指令參數帶入一次：
+
+| 參數 | 說明 | 必填 |
+|---|---|---|
+| `--host` | 伺服器 IP 或主機名稱 | 是 |
+| `--username` | SSH 帳號 | 是 |
+| `--fingerprint` | 上一步查到的指紋，以 `SHA256:` 開頭 | 是 |
+| `--port` | SSH 埠，預設 22 | 否 |
+
+程式會記在 `%LOCALAPPDATA%\RadiusServerKit\`，並產生一把只用於這台伺服器的 SSH 金鑰。
+
+## 3. 一鍵部署
+
+第一次：
+
+```bat
+provision.bat --confirm --host 伺服器IP --username 帳號 --fingerprint SHA256:指紋
+```
+
+之後（包括把虛擬機還原快照以後）：
+
+```bat
+provision.bat --confirm
+```
+
+- `sudo password:` 輸入一次，畫面不會顯示字元。
+- 伺服器還不認得金鑰時，OpenSSH 會另外詢問 SSH 登入密碼。
+- 依序執行 `enroll`、`check`、`deploy`、`status`、`lab-setup`、`lab-preflight`、`test`、`status`。
+- 看到 `Installed and tested.` 就完成了。任何一步失敗會停下來，並列出沒執行的步驟；排除原因後重跑同一個指令。
+- 第一次通常幾分鐘；套件鏡像慢時可能超過十分鐘。剛開機的 Ubuntu 在背景更新時，程式會等套件鎖。
+
+正式主機不想裝實驗工具時，不要用 `provision.bat`，改成：
+
+```bat
+connect.bat --host 伺服器IP --username 帳號 --fingerprint SHA256:指紋
+deploy.bat --confirm --interactive
+status.bat
+```
+
+## 4. 本地網頁（在 Windows 上操作伺服器）
+
+```bat
+open_webui.bat
+```
+
+視窗會印出 `http://127.0.0.1:埠號/` 並打開瀏覽器。**這個命令視窗要保持開著**，關掉網頁就失效。只有本機能連。
+
+1. 先確認畫面上 **SSH target** 的主機和指紋是你要的那台。
+2. 在 **Action** 選操作。
+3. 需要 `sudo` 的操作，填 **sudo password**（用完即丟，不儲存）。
+4. 勾選 **I have reviewed the target and authorize this operation.**（唯讀操作不需要）。
+5. 按 **Run operation**，在 **Operation output** 看結果。一次只能跑一個操作。
+
+| 操作 | 作用 | sudo | 勾選確認 |
+|---|---|---|---|
+| `check` | 查看伺服器系統與監聽埠 | 否 | 否 |
+| `status` | 服務健康狀態，正常是 `Health: PASS` | 否 | 否 |
+| `deploy` / `update` | 安裝或更新產品 | 是 | 是 |
+| `lab-preflight` | 檢查實驗工具是否齊全 | 是 | 否 |
+| `lab-setup` | 安裝缺少的實驗工具 | 是 | 是 |
+| `lab-direct` / `lab-wired` | 直接認證／有線 802.1X 實驗 | 是 | 是 |
+| `test` | 上面兩個實驗一起跑 | 是 | 是 |
+| `report` | 列出測試報告 | 是 | 否 |
+| `repair` | 重啟服務並檢查監聽範圍 | 是 | 是 |
+| `rollback` | 回到上一個版本的程式 | 是 | 是 |
+| `uninstall` | 移除服務；保留資料、設定與套件 | 是 | 是 |
+| `build-linux` | 在編譯主機上編譯 Linux 程式 | 否 | 是 |
+
+`lab-wired-keep` 是保留實驗證據的版本。`lab-wireless`、`lab-clean`、`reset` 目前會回報 `BLOCKED`。
+
+第一次連線（`connect`、`provision`）只能用命令列，做完回網頁按 **Refresh**。
+
+同樣的操作也能用命令列，例如 `status.bat`、`test.bat --confirm --interactive`、`radius.bat report --interactive`。
+
+## 5. 遠端網頁（伺服器自己的狀態頁，唯讀）
+
+網頁只聽伺服器本機的 443，要透過 SSH 通道進去。
+
+**步驟 1：開通道**（視窗保持開著，`Ctrl+C` 結束）
+
+```bat
+radius.bat tunnel
+```
+
+本機的 8443 被占用時：`radius.bat tunnel --local-port 9443`。
+
+**步驟 2：開瀏覽器** `https://localhost:8443`
+
+憑證是伺服器自己簽的，瀏覽器會警告。先核對指紋再繼續，兩邊要一樣：
+
+```bash
+sudo openssl x509 -in /etc/radiusserverkit/web.pem -noout -fingerprint -sha256
+```
+
+**步驟 3：登入。** 帳號是 `admin`。初始密碼這樣查：
+
+```bash
+sudo cat /etc/radiusserverkit/admin-initial-password
+```
+
+改密碼（改完刪掉初始密碼檔）：
+
+```bash
+sudo htpasswd /etc/radiusserverkit/web.htpasswd admin
+sudo rm /etc/radiusserverkit/admin-initial-password
+```
+
+畫面顯示服務狀態、實驗工具是否齊全、測試報告。要做任何變更，回到本地網頁或命令列。
+
+重新安裝（例如還原快照）後，憑證和密碼都會換新。
+
+## 6. 常見問題
+
+| 訊息 | 處理 |
+|---|---|
+| `sudo authentication failed` | sudo 密碼錯誤 |
+| `sudo needs a password` | 命令列加 `--interactive`，或在網頁填密碼 |
+| 指紋不符 | 不要略過。回伺服器主控台重新查指紋，確認連的是對的機器 |
+| `Explicit confirmation required` | 命令列加 `--confirm` |
+| `existing service packages detected` | 伺服器已裝有 FreeRADIUS、nginx 或 MariaDB；請用乾淨的 Ubuntu |
+| `Profile changed. Refresh and review it` | 重新登記過主機，按 **Refresh** |
+| `remote state unknown` | 連線中斷或逾時，伺服器上可能還在執行。等一下再跑 `status` |
+
+## 7. 自己編譯
+
+需要 Windows 的 Rust（MSVC）與 Visual Studio Build Tools，以及一台 Ubuntu 24.04 編譯主機（裝好 `build-essential` 和 Rust；可以就是部署用的那台）。
+
+```bat
+bootstrap.bat
+build_release.bat
+radius.bat connect --build-host --host 編譯主機IP --username 帳號 --fingerprint SHA256:指紋
+build_release.bat --all
+```
+
+改過原始碼後要重跑 `build_release.bat --all`，否則部署會因為檔案和原始碼不一致而拒絕。
+
+## 更多
+
+- 已驗證與未驗證的項目、已知限制：[VALIDATION.md](VALIDATION.md)
+- 完整說明：[../README.md](../README.md)

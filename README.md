@@ -4,6 +4,8 @@
 
 **Supported platform (decided 2026-12-25): Ubuntu 24.04 x86_64 only, for both build and deployment.** Ubuntu 22.04 is deferred. 22.04 and ARM64 are not tested.
 
+**Getting started:** [docs/QUICK_START.md](docs/QUICK_START.md) (繁體中文): one-command install, parameters, local and remote web UI.
+
 ## Differences from original plan
 - UI decision B (2026-12-25): a single WebUI frontend, with Windows controller and Ubuntu read-only modes. CLI/BAT remain. Slint and radiusstudio.exe are removed.
 - OpenSSH / SFTP command adapter replaces planned russh in this source alpha, so first password entry happens in the terminal. No password argument, no plaintext storage. Native Rust SSH library may be added after real validation.
