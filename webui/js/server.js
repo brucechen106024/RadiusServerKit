@@ -82,7 +82,8 @@ function maintenancePanel(operations, reload, refused) {
             if (epoch !== generation) return;
             // Back after an outage, such as the restart of the web service.
             if (connected === false) void reload();
-            if (connected === false && uncertain) say("");
+            // Unless the job has changed, which show() notices, the failed start left no trace.
+            if (connected === false && uncertain) say("沒有看到這次操作啟動，上面是先前的結果，請再試一次。");
             connection(true);
             show(next);
         } catch (error) {

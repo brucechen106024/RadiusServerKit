@@ -230,7 +230,19 @@ async function oldErrorMessagesAreCleared() {
     assert.match(t.text("message"), /無法確認/);
     t.api.refuse = 0;
     await t.poll();
+    await t.poll();
+    // The same job as before the start: what is shown is not this attempt's result.
+    assert.match(t.text("message"), /沒有看到這次操作啟動，上面是先前的結果，請再試一次/);
+    // It did start after all: the job says so.
+    t.confirmBox();
+    t.api.refuse = 503;
+    await t.press("repair");
+    t.api.refuse = 0;
+    t.api.job = job("running", "repair");
+    await t.poll();
     assert.equal(t.text("message"), "");
+    t.api.job = job("done", "repair");
+    await t.poll();
     // A definite refusal stays readable until something happens.
     t.confirmBox();
     t.api.refuse = 403;
