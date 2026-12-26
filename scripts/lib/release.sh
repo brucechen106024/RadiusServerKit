@@ -3,6 +3,10 @@ repair_release(){
  freeradius -XC -d "$CONF/raddb" || return 1
  nginx -t -c "$CONF/nginx.conf" || return 1
  restart_checked || return
+ # A failed first deployment disables it. Never restarted: a repair from the page runs inside it.
+ if [[ -e "$SYSTEMD/rsk-admin.service" ]]; then
+  systemctl enable --now rsk-admin && wait_admin || return 1
+ fi
  rm -f "$BASE/current/.unverified"
 }
 rollback_release(){

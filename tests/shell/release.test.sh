@@ -19,6 +19,7 @@ called "systemctl restart rsk-web rsk-nginx" || fail "RADIUS must stay off"
 listen 127.0.0.1:1812; both; touch "$two/.unverified"
 expect_status 0 repair_release
 [[ ! -e "$two/.unverified" ]] || fail "repair must clear the mark"
+! called rsk-admin || fail "developer mode has no management service"
 listen 127.0.0.1:53; touch "$two/.unverified"; expect_status 1 repair_release
 [[ -e "$two/.unverified" ]] || fail "a failed repair must keep the mark"
 
@@ -30,6 +31,7 @@ called "systemctl daemon-reload" || fail "systemd not reloaded"
 # General mode. A release without the web sign-in must never stand behind the LAN configuration.
 conf="$CONF/nginx.conf"
 web_reply(){ echo 'HTTP/1.0 401 Unauthorized'; }
+admin_listening(){ :; }
 listen 127.0.0.1:1812
 echo 'admin:$2y$05$synthetic' > "$CONF/web.htpasswd"
 general(){ both; write_units general >/dev/null; echo general > "$CONF/mode"; rm -f "$two/.unverified"; forget; }
@@ -77,6 +79,22 @@ expect_status 1 repair_release; says "does not ask for a password"
 ! called "restart rsk-nginx" || fail "proxy opened without a password"
 web_reply(){ echo 'HTTP/1.0 401 Unauthorized'; }; forget
 expect_status 0 repair_release; ! called "restart rsk-admin" || fail "repair restarted the management service"
+
+# A successful repair brings the management service back: a failed first deployment disables it.
+# It is never restarted, since a repair started from the page runs inside it.
+called "systemctl enable --now rsk-admin" || fail "repair did not start the management service"
+# A repair that fails leaves it alone.
+forget; listen 127.0.0.1:53; expect_status 1 repair_release; ! called rsk-admin || fail "a failed repair touched the management service"
+listen 127.0.0.1:1812
+# Nor does a repair pass when that service does not come up.
+forget; touch "$two/.unverified"; admin_listening(){ return 1; }
+expect_status 1 repair_release; says "did not come up"
+[[ -e "$two/.unverified" ]] || fail "a failed repair must keep the mark"
+admin_listening(){ :; }
+systemctl(){ echo "systemctl $*" >> "$CALLS"; [[ "$*" != "enable --now rsk-admin" ]]; }
+expect_status 1 repair_release
+[[ -e "$two/.unverified" ]] || fail "a failed repair must keep the mark"
+record systemctl; rm "$two/.unverified"
 
 forget; expect_status 0 uninstall_services
 [[ ! -e "$SYSTEMD/rsk-admin.service" ]] || fail "management service left behind"
