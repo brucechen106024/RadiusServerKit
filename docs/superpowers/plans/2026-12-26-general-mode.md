@@ -79,9 +79,10 @@
 **Interfaces — Consumes:** Task 1–3。**Produces:**
 - `fn router(mode: Mode, guard: Guard, admin: fn(AdminRequest) -> Result<Job>) -> Router`
 - `POST /api/job`，內容 `{"action": "...", "confirm": true}`；`GET /api/job` 回 `Job`
+- `server_mode(path: &Path) -> Mode`：檔案不存在或內容是 `developer` → `Developer`；**讀不到或內容不認得 → `General`（要求密碼）**。`rsk-server` 不用 `Mode::read`
 - `rsk_core::ui::server(mode: Mode) -> String`：設定 JSON 的 `operations` 在一般模式為 `[{"action":…}]`，開發者模式為 `[]`
 
-- [ ] 測試：一般模式下所有路徑未登入皆 401、鎖定回 429；`POST` 缺 `X-RSK-Request` 或 `Origin` 與 `Host` 不符回 403；`confirm:false` 回 400；清單外操作回 400 且未呼叫 `admin`；管理服務連不上回 503；開發者模式沒有 `/api/job`、讀取不需 `rsk-server` 驗證（維持現況）
+- [ ] 測試：`server_mode` 四種情況（不存在、`developer`、亂碼、無讀取權限）；一般模式下所有路徑未登入皆 401、鎖定回 429；`POST` 缺 `X-RSK-Request` 或 `Origin` 與 `Host` 不符回 403；`confirm:false` 回 400；清單外操作回 400 且未呼叫 `admin`；管理服務連不上回 503；開發者模式沒有 `/api/job`、讀取不需 `rsk-server` 驗證（維持現況）
 - [ ] `node tests/run.js rsk-server rsk-core::ui` 失敗 → 實作 → 通過 → commit
 
 ### Task 5: 網頁畫面
@@ -101,8 +102,9 @@
 - `resolve_mode <requested>`：印出 `general`／`developer`。順序：`requested` → `$CONF/mode` → 有 `$CONF/managed` 則 `developer` → `general`。**必須在 `init_config` 之前呼叫**
 - `ensure_web_cert <mode> <host>`：位址 = 本機非 loopback IPv4 + `<host>` + 現有的 `localhost`、`127.0.0.1`
 - `install.sh <release> [mode] [host]`
+- `write_mode <mode>`：寫 `$CONF/mode` 並 `chmod 644`（`install.sh` 的 `umask 027` 會讓 `rskweb` 讀不到）
 
-- [ ] 測試：`resolve_mode` 四種來源；現有安裝無 `mode` 檔 → `developer`；無法辨識的值被拒絕。憑證：沒有 → 產生；本產品的（subject 與 issuer 皆 `CN=radiusserverkit`）缺位址且一般模式 → 重產；齊全 → 不動；他人的憑證 → 位元組完全不變並印出 `WARNING:`
+- [ ] 測試：`umask 027` 下 `write_mode` 的檔案仍是 644；`resolve_mode` 四種來源；現有安裝無 `mode` 檔 → `developer`；無法辨識的值被拒絕。憑證：沒有 → 產生；本產品的（subject 與 issuer 皆 `CN=radiusserverkit`）缺位址且一般模式 → 重產；齊全 → 不動；他人的憑證 → 位元組完全不變並印出 `WARNING:`
 - [ ] `bash tests/shell/run.sh mode cert` 失敗 → 實作 → 通過 → commit
 
 ### Task 7: 各模式的設定與失敗退回
