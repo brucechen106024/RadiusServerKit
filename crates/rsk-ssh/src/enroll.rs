@@ -1,17 +1,23 @@
 //! First contact with a target: match its host key, then install the profile's key.
 use crate::{
-    hostkey::{matching_keys, pinned},
+    client::LIMITS,
+    hostkey::{fingerprint_of, matching_keys, pinned},
     openssh::openssh,
     Ssh,
 };
-use anyhow::{bail, Result};
-use rsk_core::{capture_deadline, remote_command, set_mode, Outcome, Target};
-#[cfg(windows)]
-use std::path::Path;
-use std::{fs, process::Command};
+use anyhow::{bail, Context, Result};
+use rsk_core::{
+    capture_deadline, random_hex, remote_command, set_mode, Outcome, SudoPassword, Target,
+};
+use std::{fs, path::Path, path::PathBuf, process::Command, time::Duration};
 
 /// Adds the public key `$1` to the account unless it is already there.
 const APPEND_KEY: &str = r#"umask 077; mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; touch "$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"; grep -Fqx -- "$1" "$HOME/.ssh/authorized_keys" || printf '%s\n' "$1" >> "$HOME/.ssh/authorized_keys""#;
+
+/// The variable through which the program named by SSH_ASKPASS receives the password.
+pub const ASKPASS_SECRET: &str = "RSK_ASKPASS_SECRET";
+/// How long to wait for a server that is only asked for its host key.
+const PROBE_LIMIT: Duration = Duration::from_secs(30);
 
 /// The local programs and the profile store that enrollment uses; replaced in tests.
 trait Tools {
@@ -79,32 +85,61 @@ impl Ssh {
         }
         Ok(keys)
     }
+    /// What the server offers: ssh-keyscan's lines, or ssh's own when the scan finds nothing.
+    fn offered_keys(&self, tools: &dyn Tools, kind: &[&str]) -> Result<String> {
+        let result = tools.run(
+            openssh("ssh-keyscan")?
+                .arg("-T")
+                .arg("5")
+                .args(kind)
+                .arg("-p")
+                .arg(self.target.port.to_string())
+                .arg(&self.target.host),
+        )?;
+        // Windows OpenSSH 9.5 ssh-keyscan cannot negotiate with newer servers and returns no keys.
+        if result
+            .stdout
+            .lines()
+            .all(|l| l.starts_with('#') || l.trim().is_empty())
+        {
+            return self.probe_host_key(tools);
+        }
+        Ok(result.stdout)
+    }
     /// Match an out-of-band fingerprint. ssh-keyscan is never accepted merely because it returned a key.
     pub fn enroll(&self, build: bool) -> Result<()> {
-        self.enroll_with(&System(self.limits.command), build)
+        self.enroll_with(&System(self.limits.command), build, None)
     }
-    fn enroll_with(&self, tools: &dyn Tools, build: bool) -> Result<()> {
+    /// Like `enroll`, for a caller without a console. This program must answer OpenSSH's
+    /// password prompt when it is started with `ASKPASS_SECRET` set.
+    pub fn enroll_with_password(&self, build: bool, password: &SudoPassword) -> Result<()> {
+        self.enroll_with(&System(self.limits.command), build, Some(password))
+    }
+    fn enroll_with(
+        &self,
+        tools: &dyn Tools,
+        build: bool,
+        password: Option<&SudoPassword>,
+    ) -> Result<()> {
+        // Refused before anything runs: an environment variable holds text.
+        let line = password.map(SudoPassword::line);
+        let secret = match &line {
+            Some(line) => Some(
+                std::str::from_utf8(line)
+                    .context("The password is not valid text")?
+                    .trim_end_matches('\n'),
+            ),
+            None => None,
+        };
         if self.known().exists() {
             if !pinned(&self.known(), &self.target.fingerprint, self.limits.local)? {
-                bail!("Existing pin differs; review and remove old profile manually");
+                bail!(
+                    "Existing pin differs; review and remove old profile manually: {}",
+                    self.dir.display()
+                );
             }
         } else {
-            let result = tools.run(
-                openssh("ssh-keyscan")?
-                    .arg("-T")
-                    .arg("5")
-                    .arg("-p")
-                    .arg(self.target.port.to_string())
-                    .arg(&self.target.host),
-            )?;
-            let mut candidates = result.stdout;
-            // Windows OpenSSH 9.5 ssh-keyscan cannot negotiate with newer servers and returns no keys.
-            if candidates
-                .lines()
-                .all(|l| l.starts_with('#') || l.trim().is_empty())
-            {
-                candidates = self.probe_host_key(tools)?;
-            }
+            let candidates = self.offered_keys(tools, &[])?;
             let keys = matching_keys(&candidates, &self.target, self.limits.local)?;
             fs::write(self.known(), keys)?;
         }
@@ -130,14 +165,35 @@ impl Ssh {
         if !public.starts_with("ssh-ed25519 ") || public.contains('\n') || public.contains('\r') {
             bail!("Unexpected public key format");
         }
-        // First password is entered directly into OpenSSH's console prompt.
+        // The console login leaves the password prompt to OpenSSH itself.
         let mut cmd = openssh("ssh")?;
         self.options(&mut cmd, false, false)?;
+        if secret.is_some() {
+            // A wrong password is tried once, so that the account is not locked out.
+            cmd.arg("-o").arg("NumberOfPasswordPrompts=1");
+        }
         cmd.arg("-T")
             .arg(self.host())
             .arg(remote_command(&["sh", "-c", APPEND_KEY, "sh", public]));
-        if !tools.login(&mut cmd)? {
-            bail!("Enrollment login failed");
+        match (password, secret) {
+            (Some(password), Some(secret)) => {
+                // ssh takes the password from this program, never from an argument or a file.
+                askpass(&mut cmd, &std::env::current_exe()?, secret)?;
+                let out = tools.run(&mut cmd)?;
+                // 255 is ssh's own failure; any other code comes from the server's script.
+                if out.exit_code == 255 && out.stderr.contains("Permission denied") {
+                    bail!("Enrollment login failed: check the user name and password");
+                }
+                if out.exit_code != 0 {
+                    let why = password.redact(out.stderr.trim());
+                    bail!("Enrollment login failed: {why}");
+                }
+            }
+            _ => {
+                if !tools.login(&mut cmd)? {
+                    bail!("Enrollment login failed");
+                }
+            }
         }
         tools
             .run(&mut self.command(&["id"], false)?)?
@@ -145,6 +201,69 @@ impl Ssh {
         tools.save(&self.target, build)?;
         Ok(())
     }
+}
+
+/// Makes `cmd` take the password from `program`, started with `ASKPASS_SECRET` set.
+///
+/// Windows OpenSSH (9.5) cannot start it by an absolute path with non-ASCII characters in it, such
+/// as under a Chinese folder. So `cmd` runs in the program's folder and names it from there; the
+/// paths it is given otherwise must therefore be absolute, as the profile's are.
+fn askpass(cmd: &mut Command, program: &Path, secret: &str) -> Result<()> {
+    let (Some(folder), Some(name)) = (program.parent(), program.file_name()) else {
+        bail!("Cannot locate this program");
+    };
+    cmd.current_dir(folder)
+        .env("SSH_ASKPASS", Path::new(".").join(name))
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .env(ASKPASS_SECRET, secret);
+    Ok(())
+}
+
+/// The fingerprint of the ed25519 key the server offers, for the user to compare on its console.
+/// Nothing is logged in to, trusted or kept.
+pub fn offered_fingerprint(host: &str, username: &str, port: u16) -> Result<String> {
+    let base = std::env::temp_dir();
+    offered_in(&System(PROBE_LIMIT), &base, host, username, port)
+}
+/// A directory of its own for the files the tools write, removed however the look ends.
+struct Scratch(PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn offered_in(
+    tools: &dyn Tools,
+    base: &Path,
+    host: &str,
+    username: &str,
+    port: u16,
+) -> Result<String> {
+    let target = Target {
+        host: host.into(),
+        username: username.into(),
+        port,
+        // None is known yet; this one only lets the rest be validated.
+        fingerprint: format!("SHA256:{}", "A".repeat(43)),
+    };
+    target.validate()?;
+    let scratch = Scratch(base.join(format!("rsk-probe-{}", random_hex(8))));
+    fs::create_dir(&scratch.0)?;
+    set_mode(&scratch.0, 0o700)?;
+    let ssh = Ssh {
+        target,
+        dir: scratch.0.clone(),
+        limits: LIMITS,
+    };
+    let offered = ssh.offered_keys(tools, &["-t", "ed25519"])?;
+    for line in offered.lines() {
+        if line.split_whitespace().nth(1) == Some("ssh-ed25519") {
+            if let Some(fingerprint) = fingerprint_of(line, ssh.limits.local)? {
+                return Ok(fingerprint);
+            }
+        }
+    }
+    bail!("Could not read the SSH host key; check the address, port and sshd")
 }
 
 /// Restricts the private key to the current Windows account.
@@ -173,7 +292,7 @@ fn protect(tools: &dyn Tools, key: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::{client::tests::ssh, hostkey::tests::key};
-    use rsk_core::testing::TempDir;
+    use rsk_core::{testing::TempDir, SudoPassword};
     use std::{cell::RefCell, path::PathBuf};
 
     /// Plays the local tools. It records what ran and writes the files the real tools would write.
@@ -189,6 +308,14 @@ mod tests {
         /// This one does not finish at all, as when it runs past its deadline.
         hanging: Option<&'static str>,
         public_key: Option<&'static str>,
+        /// Every argument of every command, and the environment each one was given.
+        args: RefCell<Vec<String>>,
+        envs: RefCell<Vec<(String, String, String)>>,
+        /// What the captured password login ends with: exit code and standard error.
+        refused: Option<(i32, &'static str)>,
+        login_args: RefCell<Vec<String>>,
+        /// The working folders that commands were given.
+        folders: RefCell<Vec<PathBuf>>,
     }
     impl Fake {
         fn record(&self, cmd: &Command) -> (String, Vec<String>) {
@@ -207,6 +334,17 @@ mod tests {
                 other => other,
             };
             self.ran.borrow_mut().push(what.into());
+            self.args.borrow_mut().extend(args.iter().cloned());
+            if let Some(folder) = cmd.get_current_dir() {
+                self.folders.borrow_mut().push(folder.to_path_buf());
+            }
+            for (key, value) in cmd.get_envs() {
+                self.envs.borrow_mut().push((
+                    what.into(),
+                    key.to_string_lossy().into_owned(),
+                    value.unwrap_or_default().to_string_lossy().into_owned(),
+                ));
+            }
             (what.into(), args)
         }
         fn fails(&self, what: &str) -> bool {
@@ -243,6 +381,16 @@ mod tests {
                     let public = self.public_key.unwrap_or("ssh-ed25519 AAAA test");
                     fs::write(path.with_extension("pub"), public)?;
                 }
+                "login" => {
+                    *self.login_args.borrow_mut() = args;
+                    if let Some((exit_code, stderr)) = self.refused {
+                        return Ok(Outcome {
+                            exit_code,
+                            stdout: String::new(),
+                            stderr: stderr.into(),
+                        });
+                    }
+                }
                 _ => {}
             }
             Ok(Outcome {
@@ -276,6 +424,187 @@ mod tests {
         (dir, ssh, line)
     }
 
+    const SECRET: &str = "s3cret pass!";
+    fn password() -> SudoPassword {
+        SudoPassword::new(SECRET.as_bytes().to_vec()).unwrap()
+    }
+    #[test]
+    fn the_password_reaches_ssh_through_its_environment_only() {
+        let (_dir, ssh, line) = profile();
+        let tools = Fake {
+            scanned: line,
+            ..Fake::default()
+        };
+        ssh.enroll_with(&tools, false, Some(&password())).unwrap();
+        assert_eq!(tools.ran(), ["scan", "keygen", "login", "verify"]);
+        let args = tools.args.borrow();
+        assert!(!args.iter().any(|a| a.contains(SECRET)), "{args:?}");
+        // A bare name from the program's own folder: see `askpass`.
+        let exe = std::env::current_exe().unwrap();
+        let name = Path::new(".").join(exe.file_name().unwrap());
+        assert_eq!(
+            tools.folders.borrow().as_slice(),
+            [exe.parent().unwrap().to_path_buf()]
+        );
+        let mut envs = tools.envs.borrow().clone();
+        envs.sort();
+        let env = |key: &str, value: &str| ("login".to_string(), key.into(), value.into());
+        assert_eq!(
+            envs,
+            [
+                env("RSK_ASKPASS_SECRET", SECRET),
+                env("SSH_ASKPASS", &name.to_string_lossy()),
+                env("SSH_ASKPASS_REQUIRE", "force"),
+            ]
+        );
+        assert_eq!(*tools.saved.borrow(), [false]);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn openssh_can_start_the_askpass_program_from_any_folder() {
+        let temp = TempDir::new().unwrap();
+        let key = temp.path().join("locked");
+        capture_deadline(
+            openssh("ssh-keygen")
+                .unwrap()
+                .args(["-q", "-t", "ed25519", "-N", "passphrase", "-f"])
+                .arg(&key),
+            b"",
+            Duration::from_secs(60),
+        )
+        .unwrap()
+        .ensure("keygen")
+        .unwrap();
+        let root = std::env::var_os("SystemRoot").unwrap();
+        let some_program = PathBuf::from(root).join("System32").join("whoami.exe");
+        for folder in ["plain", "with space", "\u{7a7a} \u{767d}"] {
+            let folder = temp.path().join(folder);
+            fs::create_dir(&folder).unwrap();
+            let program = folder.join("radius ctl.exe");
+            fs::copy(&some_program, &program).unwrap();
+            let mut cmd = openssh("ssh-keygen").unwrap();
+            cmd.arg("-y").arg("-f").arg(&key);
+            askpass(&mut cmd, &program, "unused").unwrap();
+            let out = capture_deadline(&mut cmd, b"", Duration::from_secs(60)).unwrap();
+            // The program gives no passphrase; what matters is that it could be started.
+            assert!(!out.stderr.contains("ssh_askpass"), "{}", out.stderr);
+        }
+    }
+    #[test]
+    fn a_password_login_tries_the_password_once() {
+        let (_dir, ssh, line) = profile();
+        let tools = Fake {
+            scanned: line,
+            ..Fake::default()
+        };
+        ssh.enroll_with(&tools, false, Some(&password())).unwrap();
+        let args = tools.login_args.borrow();
+        let at = args.iter().position(|a| a == "NumberOfPasswordPrompts=1");
+        assert!(at.is_some_and(|at| args[at - 1] == "-o"), "{args:?}");
+    }
+    #[test]
+    fn a_refused_password_is_reported_and_saves_nothing() {
+        let (_dir, ssh, line) = profile();
+        let tools = Fake {
+            scanned: line,
+            refused: Some((255, "u@h: Permission denied (publickey,password).\n")),
+            ..Fake::default()
+        };
+        let error = ssh
+            .enroll_with(&tools, false, Some(&password()))
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Enrollment login failed: check the user name and password"
+        );
+        assert!(tools.saved.borrow().is_empty());
+        assert_eq!(tools.ran(), ["scan", "keygen", "login"]);
+    }
+    #[test]
+    fn another_login_failure_says_why_without_the_password() {
+        // The second is the server's own script failing, not a refused password.
+        for (exit, stderr) in [
+            (255, "connect to host h: Connection refused s3cret pass!"),
+            (1, "mkdir: Permission denied s3cret pass!"),
+        ] {
+            let (_dir, ssh, line) = profile();
+            let tools = Fake {
+                scanned: line,
+                refused: Some((exit, stderr)),
+                ..Fake::default()
+            };
+            let error = ssh
+                .enroll_with(&tools, false, Some(&password()))
+                .unwrap_err()
+                .to_string();
+            let why = stderr.replace(SECRET, "[redacted]");
+            assert_eq!(error, format!("Enrollment login failed: {why}"));
+            assert!(tools.saved.borrow().is_empty());
+        }
+    }
+    #[test]
+    fn a_password_that_cannot_be_passed_on_stops_before_anything_runs() {
+        let (_dir, ssh, _) = profile();
+        let tools = Fake::default();
+        let password = SudoPassword::new(vec![0xff, 0xfe]).unwrap();
+        assert!(ssh.enroll_with(&tools, false, Some(&password)).is_err());
+        assert!(tools.ran().is_empty());
+    }
+    #[test]
+    fn an_offered_fingerprint_is_read_without_keeping_anything() {
+        let dir = TempDir::new().unwrap();
+        let (line, fingerprint) = key(dir.path(), "server");
+        let base = TempDir::new().unwrap();
+        for (scanned, probed, ran) in [
+            (line.clone(), String::new(), &["scan"][..]),
+            (
+                "# banner only\n".into(),
+                line.clone(),
+                &["scan", "probe"][..],
+            ),
+        ] {
+            let tools = Fake {
+                scanned,
+                probed,
+                ..Fake::default()
+            };
+            let offered = offered_in(&tools, base.path(), "192.0.2.1", "nobody", 22);
+            assert_eq!(offered.unwrap(), fingerprint);
+            assert_eq!(tools.ran(), ran);
+            // No known_hosts, key or profile is left.
+            assert!(tools.saved.borrow().is_empty());
+            assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
+        }
+    }
+    #[test]
+    fn a_server_that_offers_no_key_leaves_nothing_behind() {
+        let base = TempDir::new().unwrap();
+        let tools = Fake::default();
+        let error = offered_in(&tools, base.path(), "192.0.2.1", "nobody", 22).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Could not read the SSH host key"),
+            "{error}"
+        );
+        assert_eq!(fs::read_dir(base.path()).unwrap().count(), 0);
+        // An address that could be taken for an option is never handed to a tool.
+        let tools = Fake::default();
+        assert!(offered_in(&tools, base.path(), "-oProxyCommand=x", "nobody", 22).is_err());
+        assert!(tools.ran().is_empty());
+    }
+    #[test]
+    fn a_changed_fingerprint_says_where_the_old_record_is() {
+        let (dir, ssh, _) = profile();
+        fs::write(ssh.known(), key(dir.path(), "other").0).unwrap();
+        let error = ssh
+            .enroll_with(&Fake::default(), false, Some(&password()))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Existing pin differs"), "{error}");
+        let place = ssh.dir.display().to_string();
+        assert!(error.contains(&place), "{error}");
+    }
     #[test]
     fn a_matching_server_is_enrolled_and_saved_after_the_key_works() {
         let (_dir, ssh, line) = profile();
@@ -283,7 +612,7 @@ mod tests {
             scanned: line,
             ..Fake::default()
         };
-        ssh.enroll_with(&tools, true).unwrap();
+        ssh.enroll_with(&tools, true, None).unwrap();
         assert_eq!(tools.ran(), ["scan", "keygen", "login", "verify"]);
         assert_eq!(*tools.saved.borrow(), [true]);
         assert!(ssh.known().is_file());
@@ -296,7 +625,7 @@ mod tests {
             probed: line,
             ..Fake::default()
         };
-        ssh.enroll_with(&tools, false).unwrap();
+        ssh.enroll_with(&tools, false, None).unwrap();
         assert_eq!(tools.ran()[..2], ["scan", "probe"]);
         assert_eq!(*tools.saved.borrow(), [false]);
     }
@@ -307,7 +636,7 @@ mod tests {
             scanned: key(dir.path(), "other").0,
             ..Fake::default()
         };
-        assert!(ssh.enroll_with(&tools, false).is_err());
+        assert!(ssh.enroll_with(&tools, false, None).is_err());
         assert_eq!(tools.ran(), ["scan"]);
         assert!(!ssh.known().exists() && tools.saved.borrow().is_empty());
     }
@@ -316,7 +645,7 @@ mod tests {
         let (dir, ssh, line) = profile();
         fs::write(ssh.known(), &line).unwrap();
         let tools = Fake::default();
-        ssh.enroll_with(&tools, false).unwrap();
+        ssh.enroll_with(&tools, false, None).unwrap();
         assert_eq!(tools.ran(), ["keygen", "login", "verify"]);
 
         let other = key(dir.path(), "other").0;
@@ -325,7 +654,7 @@ mod tests {
             scanned: line,
             ..Fake::default()
         };
-        let error = ssh.enroll_with(&tools, false).unwrap_err();
+        let error = ssh.enroll_with(&tools, false, None).unwrap_err();
         assert!(
             error.to_string().contains("Existing pin differs"),
             "{error}"
@@ -340,9 +669,9 @@ mod tests {
             scanned: line,
             ..Fake::default()
         };
-        ssh.enroll_with(&tools, false).unwrap();
+        ssh.enroll_with(&tools, false, None).unwrap();
         fs::write(ssh.key(), "first key").unwrap();
-        ssh.enroll_with(&tools, false).unwrap();
+        ssh.enroll_with(&tools, false, None).unwrap();
         assert_eq!(fs::read_to_string(ssh.key()).unwrap(), "first key");
         assert_eq!(tools.ran().iter().filter(|x| *x == "keygen").count(), 1);
     }
@@ -355,7 +684,7 @@ mod tests {
                 failing: Some(step),
                 ..Fake::default()
             };
-            assert!(ssh.enroll_with(&tools, false).is_err(), "{step}");
+            assert!(ssh.enroll_with(&tools, false, None).is_err(), "{step}");
             assert!(tools.saved.borrow().is_empty(), "{step}");
         }
     }
@@ -368,7 +697,7 @@ mod tests {
                 public_key: Some(public),
                 ..Fake::default()
             };
-            assert!(ssh.enroll_with(&tools, false).is_err(), "{public:?}");
+            assert!(ssh.enroll_with(&tools, false, None).is_err(), "{public:?}");
             assert!(!tools.ran().contains(&"login".to_string()));
         }
     }
@@ -380,7 +709,7 @@ mod tests {
             scanned: line,
             ..Fake::default()
         };
-        let error = ssh.enroll_with(&tools, false).unwrap_err();
+        let error = ssh.enroll_with(&tools, false, None).unwrap_err();
         assert!(error.to_string().contains("timed out"), "{error}");
         assert!(!ssh.known().exists());
     }
@@ -394,7 +723,7 @@ mod tests {
                 hanging: Some(tool),
                 ..Fake::default()
             };
-            assert!(ssh.enroll_with(&tools, false).is_err(), "{tool}");
+            assert!(ssh.enroll_with(&tools, false, None).is_err(), "{tool}");
             assert!(!ssh.key().exists(), "{tool}");
         }
     }
@@ -415,7 +744,7 @@ mod tests {
             failing: Some("icacls"),
             ..Fake::default()
         };
-        assert!(ssh.enroll_with(&tools, false).is_err());
+        assert!(ssh.enroll_with(&tools, false, None).is_err());
         assert!(!ssh.key().exists());
         assert!(!tools.ran().contains(&"login".to_string()));
     }

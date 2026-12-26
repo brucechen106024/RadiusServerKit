@@ -25,7 +25,7 @@ pub(crate) struct Limits {
     /// Local tools that run before a connection, such as the pin check.
     pub(crate) local: Duration,
 }
-const LIMITS: Limits = Limits {
+pub(crate) const LIMITS: Limits = Limits {
     command: Duration::from_secs(300),
     transfer: Duration::from_secs(600),
     slow: LOCAL_LIMIT,

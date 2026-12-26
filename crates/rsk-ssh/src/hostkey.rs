@@ -21,6 +21,21 @@ pub(crate) fn pinned(known_hosts: &Path, fingerprint: &str, limit: Duration) -> 
         .peekable();
     Ok(pins.peek().is_some() && pins.all(|p| p == fingerprint))
 }
+/// The SHA256 fingerprint of one known_hosts line; none when ssh-keygen cannot read it.
+pub(crate) fn fingerprint_of(line: &str, limit: Duration) -> Result<Option<String>> {
+    // ssh-keygen reads the candidate from stdin.
+    let listed = capture_deadline(
+        openssh("ssh-keygen")?.args(["-E", "sha256", "-lf", "-"]),
+        format!("{line}\n").as_bytes(),
+        limit,
+    )?;
+    Ok(listed
+        .stdout
+        .split_whitespace()
+        .nth(1)
+        .filter(|_| listed.exit_code == 0)
+        .map(str::to_string))
+}
 /// Keep only the offered keys that match the out-of-band fingerprint, as known_hosts lines.
 pub(crate) fn matching_keys(candidates: &str, target: &Target, limit: Duration) -> Result<String> {
     let host = if target.port == 22 {
@@ -37,18 +52,8 @@ pub(crate) fn matching_keys(candidates: &str, target: &Target, limit: Duration) 
         if parts.len() != 3 {
             continue;
         }
-        // ssh-keygen reads the candidate from stdin. The host field is reconstructed here.
-        let fp = capture_deadline(
-            openssh("ssh-keygen")?.args(["-E", "sha256", "-lf", "-"]),
-            format!("{line}\n").as_bytes(),
-            limit,
-        )?;
-        if fp.exit_code == 0
-            && fp
-                .stdout
-                .split_whitespace()
-                .any(|v| v == target.fingerprint)
-        {
+        // The host field is reconstructed here.
+        if fingerprint_of(line, limit)?.as_deref() == Some(target.fingerprint.as_str()) {
             matched.push_str(&format!("{host} {} {}\n", parts[1], parts[2]));
         }
     }

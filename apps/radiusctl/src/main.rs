@@ -7,6 +7,7 @@ use rsk_core::{
 };
 use rsk_ssh::Ssh;
 use std::{
+    ffi::OsString,
     io::{IsTerminal, Read},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -109,8 +110,33 @@ const BACKEND: Backend = Backend {
     show: |line| println!("{line}"),
 };
 
+/// What to say when OpenSSH runs this program to ask for a password, its prompt being the first
+/// argument. None: an ordinary run. Some(None): another question, which gets no answer.
+fn askpass_answer(secret: Option<OsString>, args: &[OsString]) -> Option<Option<String>> {
+    let secret = secret?;
+    let prompt = args.get(1).and_then(|prompt| prompt.to_str()).unwrap_or("");
+    let prompt = prompt.trim().to_ascii_lowercase();
+    // The last form is how newer OpenSSH shows a keyboard-interactive prompt.
+    let password = prompt.ends_with("'s password:")
+        || prompt == "password:"
+        || (prompt.starts_with('(') && prompt.ends_with(") password:"));
+    // The old password of an expired account ends in "old password:" and is not answered.
+    Some(password.then(|| secret.into_string().ok()).flatten())
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
+    // Before the arguments are parsed: as askpass, the only one is OpenSSH's prompt.
+    let args: Vec<_> = std::env::args_os().collect();
+    if let Some(answer) = askpass_answer(std::env::var_os(rsk_ssh::ASKPASS_SECRET), &args) {
+        return match answer {
+            Some(password) => {
+                println!("{password}");
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::from(1),
+        };
+    }
     let stdin = std::io::stdin();
     let stdin_is_terminal = stdin.is_terminal();
     let run = run_with(
@@ -301,6 +327,45 @@ mod tests {
         fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
             panic!("stdin was read");
         }
+    }
+    fn asked(secret: Option<&str>, prompt: &str) -> Option<Option<String>> {
+        let args = [OsString::from("radiusctl.exe"), OsString::from(prompt)];
+        askpass_answer(secret.map(OsString::from), &args)
+    }
+    #[test]
+    fn a_password_prompt_gets_the_password() {
+        for prompt in [
+            "user@host's password:",
+            "user@192.0.2.1's password: ",
+            "Password:",
+            // How newer OpenSSH shows a keyboard-interactive prompt.
+            "(user@host) Password: ",
+        ] {
+            let answer = asked(Some("pw 1"), prompt);
+            assert_eq!(answer, Some(Some("pw 1".into())), "{prompt}");
+        }
+    }
+    #[test]
+    fn any_other_question_is_not_answered_with_the_password() {
+        for prompt in [
+            "Are you sure you want to continue connecting?",
+            "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+            "Enter passphrase for key 'id_ed25519': ",
+            "Enter user@host's old password: ",
+            "Enter user@host's new password: ",
+            "(user@host) New password: ",
+            "Verification code: ",
+            "",
+        ] {
+            assert_eq!(asked(Some("pw"), prompt), Some(None), "{prompt}");
+        }
+        let bare = [OsString::from("radiusctl.exe")];
+        assert_eq!(askpass_answer(Some("pw".into()), &bare), Some(None));
+    }
+    #[test]
+    fn without_the_secret_it_is_an_ordinary_run() {
+        assert_eq!(asked(None, "user@host's password:"), None);
+        assert_eq!(asked(None, "status"), None);
     }
     #[test]
     fn password_flag_and_interactive_conflict() {
