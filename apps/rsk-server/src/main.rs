@@ -37,9 +37,17 @@ fn description(mode: Mode) -> (&'static str, [&'static str; 3]) {
         ),
     }
 }
+/// The services shown on the page. `rsk-admin` only runs in general mode.
+fn watched(mode: Mode) -> Vec<&'static str> {
+    let mut services = vec!["rsk-radius", "rsk-web", "rsk-nginx", "mariadb"];
+    if mode == Mode::General {
+        services.push("rsk-admin");
+    }
+    services
+}
 async fn status(mode: Mode) -> Json<Value> {
     let values=tokio::task::spawn_blocking(move ||{
-        let services:serde_json::Map<String,Value>=["rsk-radius","rsk-web","rsk-nginx","mariadb"].iter().map(|s|{
+        let services:serde_json::Map<String,Value>=watched(mode).iter().map(|s|{
             let state=Command::new("systemctl").args(["is-active",s]).output().map(|x|String::from_utf8_lossy(&x.stdout).trim().to_owned()).unwrap_or_else(|_|"unknown".into());
             (s.to_string(),json!(state))
         }).collect();
@@ -123,6 +131,11 @@ mod tests {
     use super::*;
     use rsk_core::testing::TempDir;
 
+    #[test]
+    fn the_management_service_is_shown_only_where_it_runs() {
+        assert!(watched(Mode::General).contains(&"rsk-admin"));
+        assert!(!watched(Mode::Developer).contains(&"rsk-admin"));
+    }
     #[test]
     fn only_a_twelve_hex_digit_id_names_a_report() {
         assert!(valid_id("0123456789ab"));

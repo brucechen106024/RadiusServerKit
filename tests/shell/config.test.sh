@@ -1,5 +1,5 @@
 . "$(dirname "$0")/../support/shell.sh"
-lib config
+lib health config
 record chown freeradius
 release="$TMP/release"; fake_release "$release"
 printf '#!/bin/sh\necho init >> "%s"\nmkdir -p "%s/raddb"\n' "$CALLS" "$CONF" > "$release/bin/rsk-helper"
@@ -19,3 +19,9 @@ for f in managed rust-managed raddb web.htpasswd; do [[ -e "$CONF/$f" ]] || fail
 # Updates keep configuration, identities and certificates.
 forget; expect_status 0 init_config
 [[ ! -s "$CALLS" ]] || fail "second run changed the configuration"
+
+# A rejected configuration stops the installation and shows the reason.
+rm -f "$CONF/managed"
+freeradius(){ echo 'radiusd.conf[9]: syntax error'; return 1; }
+expect_status 1 init_config; says "radiusd.conf\[9\]: syntax error"
+[[ ! -e "$CONF/managed" ]] || fail "marked as installed"

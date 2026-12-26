@@ -6,7 +6,7 @@ init_config(){
     if [[ ! -d "$CONF/raddb" ]]; then
         "$release/bin/rsk-helper" init
     fi
-    freeradius -XC -d "$CONF/raddb" >/dev/null
+    check_radius
     if [[ ! -f "$CONF/web.htpasswd" ]]; then
     password="$(openssl rand -hex 20)"
     printf '%s\n' "$password" | htpasswd -i -c -B "$CONF/web.htpasswd" admin >/dev/null

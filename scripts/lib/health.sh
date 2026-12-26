@@ -37,6 +37,15 @@ warn_proxy(){
  [[ $on == 1 || -n $open ]] || return 0
  echo "WARNING: FreeRADIUS proxying is still on${open:+: it listens on UDP ${open//$'\n'/ }}. Set proxy_requests = no in $file, then run repair." >&2
 }
+# Quiet when FreeRADIUS accepts its configuration; otherwise the end of what it said, where the
+# reason is.
+check_radius(){
+ local out
+ out="$(freeradius -XC -d "$CONF/raddb" 2>&1)" && return 0
+ printf '%s\n' "$out" | tail -n 20 >&2
+ echo "FAIL: the RADIUS configuration check failed; the reason is in the lines above" >&2
+ return 1
+}
 # True unless the proxy configuration asks for the password itself, as the developer mode one does.
 # The other one is open to the LAN and relies on the web service to ask.
 web_on_lan(){

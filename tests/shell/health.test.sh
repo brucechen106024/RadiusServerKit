@@ -87,3 +87,10 @@ expect_status 0 show_status; says "rsk-admin: active"; says "Health: PASS"
 ! grep -q WARNING "$TMP/out" || fail "warned about a complete certificate"
 ADDRS="10.1.2.3 192.168.7.8"
 expect_status 0 show_status; says "WARNING:.*192.168.7.8"
+
+# A configuration check is quiet when it passes and says why when it does not.
+freeradius(){ for i in $(seq 100); do echo "loading line $i"; done; echo 'clients.conf[3]: Reference "x" not found'; return "${BROKEN:-0}"; }
+expect_status 0 check_radius; [[ ! -s "$TMP/out" ]] || fail "a passing check printed its output"
+BROKEN=1; expect_status 1 check_radius; says "clients.conf\[3\]"; says "FAIL: the RADIUS configuration check failed"
+[[ $(wc -l < "$TMP/out") -le 25 ]] || fail "the whole dump was printed"
+unset BROKEN

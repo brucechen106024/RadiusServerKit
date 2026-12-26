@@ -61,7 +61,7 @@ resolves "" developer
 
 # install.sh itself, with the real mode block, stand-ins for the others and every path moved under
 # $TMP: what it passes on, and what a retry finds after a failure.
-install_copy mode <<'STUBS'
+install_copy mode health <<'STUBS'
 step(){ echo "$*" >> "$CALLS"; [[ "${FAIL_AT:-}" != "$1" ]]; }
 check_platform(){ :; }; check_release(){ VER=0; }; check_machine(){ :; }
 install_packages(){ step packages; }; install_release(){ release="$1"; }

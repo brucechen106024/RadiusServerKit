@@ -231,7 +231,6 @@ VM 還原到初始快照（沒有產品目錄與套件，只開 SSH，剛開機�
 - 一般模式只支援 IPv4。
 - 私有網段允許清單不含 VPN／CGNAT 使用的範圍。
 - 不能從網頁改密碼。
-- 安裝時 RADIUS 設定檢查失敗，`freeradius` 的輸出被丟掉（`scripts/install.sh` 導向 `/dev/null`），使用者看不到原因。
 - 命令列回版會印出整份 `freeradius -XC` 輸出。
 - 切換到一般模式途中被 `SIGKILL` 或斷電，不會自動還原；需指定要的模式重新部署。（未實機驗收）
 - 在一般模式的伺服器上安裝比模式功能更舊的版本後，需執行 `sudo chown root:www-data /etc/radiusserverkit/web.htpasswd`，而且 `rsk-admin` 仍保持啟用。（未實機驗收）

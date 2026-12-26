@@ -35,7 +35,7 @@ write_mode "$mode"
 # MariaDB installed but production SQL authorization not enabled in alpha. Bind default loopback.
 systemctl enable --now mariadb.service
 write_units "$mode"
-freeradius -XC -d "$CONF/raddb" >/dev/null
+check_radius
 activate_release "$release"
 if [[ $mode == general ]]; then
  echo "Installation completed. HTTPS port 443 serves private networks and asks for the admin password; RADIUS binds loopback only. Physical NAS and SQL integration require explicit configuration."
