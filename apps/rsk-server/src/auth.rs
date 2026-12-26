@@ -103,7 +103,7 @@ fn matches(authorization: &str, hash: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use base64::{engine::general_purpose::STANDARD, Engine};
     use rsk_core::testing::TempDir;
@@ -117,7 +117,7 @@ mod tests {
     fn wait(seconds: u64) {
         ELAPSED.set(ELAPSED.get() + seconds);
     }
-    fn write_password(file: &std::path::Path, password: &str) {
+    pub(crate) fn write_password(file: &std::path::Path, password: &str) {
         let hash = bcrypt::hash_with_salt(password, 4, [7; 16])
             .unwrap()
             .format_for_version(bcrypt::Version::TwoY);
@@ -130,7 +130,7 @@ mod tests {
         let guard = Guard::new(file, now);
         (dir, guard)
     }
-    fn basic(user: &str, password: &str) -> String {
+    pub(crate) fn basic(user: &str, password: &str) -> String {
         format!("Basic {}", STANDARD.encode(format!("{user}:{password}")))
     }
     fn try_as(guard: &Guard, password: &str, from: &str) -> Verdict {

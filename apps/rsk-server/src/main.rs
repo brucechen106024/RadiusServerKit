@@ -1,22 +1,17 @@
 //! Non-root, read-only Ubuntu management service; Nginx is the authenticated HTTPS ingress.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Task 4 puts it in front of the routes")
-)]
 mod auth;
+mod ops;
 use axum::{
     extract::Path as AxumPath,
     http::{header, StatusCode},
-    response::{Html, IntoResponse},
-    routing::get,
-    Json, Router,
+    response::IntoResponse,
+    Json,
 };
 use serde_json::{json, Value};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path, process::Command, time::Instant};
 const REPORTS: &str = "/var/lib/radiusserverkit/reports";
-async fn index() -> Html<String> {
-    Html(rsk_core::ui::server())
-}
+const MODE: &str = "/etc/radiusserverkit/mode";
+const HTPASSWD: &str = "/etc/radiusserverkit/web.htpasswd";
 async fn status() -> Json<Value> {
     let values=tokio::task::spawn_blocking(||{
         let services:serde_json::Map<String,Value>=["rsk-radius","rsk-web","rsk-nginx","mariadb"].iter().map(|s|{
@@ -84,11 +79,9 @@ async fn report(AxumPath(id): AxumPath<String>) -> impl IntoResponse {
 }
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let routes = Router::new()
-        .route("/", get(index))
-        .route("/api/status", get(status))
-        .route("/api/reports", get(reports))
-        .route("/api/report/{id}", get(report));
+    let mode = ops::server_mode(Path::new(MODE));
+    let guard = auth::Guard::new(HTPASSWD.into(), Instant::now);
+    let routes = ops::router(mode, guard, ops::ask);
     let socket = tokio::net::TcpListener::bind("127.0.0.1:8000").await?;
     axum::serve(socket, routes).await?;
     Ok(())

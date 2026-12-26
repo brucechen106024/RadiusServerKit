@@ -4,6 +4,8 @@ use crate::{random_hex, Target};
 use anyhow::Result;
 use std::{
     fs,
+    io::{Read, Write},
+    net::TcpStream,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -45,6 +47,17 @@ pub fn shell(windows: &str, unix: &str) -> Command {
         ["-c", unix]
     });
     cmd
+}
+
+/// Sends one raw HTTP request to `host` and returns the status and the whole response. The
+/// request must ask for the connection to be closed; `{host}` in it stands for `host`.
+pub fn http(host: &str, request: &str) -> (u16, String) {
+    let mut stream = TcpStream::connect(host).expect("the test server is listening");
+    // A request refused early may be answered before all of it is written.
+    let _ = stream.write_all(request.replace("{host}", host).as_bytes());
+    let mut response = String::new();
+    let _ = stream.read_to_string(&mut response);
+    (response[9..12].parse().expect("a status line"), response)
 }
 
 #[cfg(test)]

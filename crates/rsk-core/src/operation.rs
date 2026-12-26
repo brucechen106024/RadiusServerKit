@@ -66,6 +66,12 @@ impl Operation {
             Self::LabSetup | Self::Test | Self::Rollback | Self::Repair
         )
     }
+    /// The web operation with exactly this name; nothing is normalised for a web caller.
+    pub fn parse_web(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|op| op.web_maintenance() && op.action() == name)
+    }
     pub fn privileged(self) -> bool {
         !matches!(self, Self::Check | Self::Status | Self::BuildLinux)
     }
@@ -110,6 +116,14 @@ mod tests {
             .map(|op| op.action())
             .collect();
         assert_eq!(web, ["lab-setup", "test", "rollback", "repair"]);
+    }
+    #[test]
+    fn only_the_exact_name_of_a_web_operation_is_accepted_from_the_web() {
+        assert_eq!(Operation::parse_web("lab-setup"), Some(Operation::LabSetup));
+        assert_eq!(Operation::parse_web("repair"), Some(Operation::Repair));
+        for name in ["uninstall", "deploy", "lab_setup", "repair; id", ""] {
+            assert_eq!(Operation::parse_web(name), None, "{name}");
+        }
     }
     #[test]
     fn lab_setup_installs_only_after_confirmation() {

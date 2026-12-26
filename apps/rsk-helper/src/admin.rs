@@ -71,12 +71,7 @@ impl Agent {
     }
     fn start(&self, name: &str, from: &str) -> Job {
         // The exact name of a web operation; nothing is parsed or passed on from the caller.
-        let Some(action) = Operation::ALL
-            .into_iter()
-            .filter(|op| op.web_maintenance())
-            .map(Operation::action)
-            .find(|action| *action == name)
-        else {
+        let Some(action) = Operation::parse_web(name).map(Operation::action) else {
             record(&self.audit, from, name, "rejected");
             return job(JobState::Failed, None, "Unsupported operation".into());
         };

@@ -1,5 +1,5 @@
 //! Shared embedded WebUI. Only the controller receives a session token and target profiles.
-use crate::{Operation, Target, VERSION};
+use crate::{Mode, Operation, Target, VERSION};
 use serde_json::{json, Value};
 
 const TEMPLATE: &str = include_str!("../../../webui/index.html");
@@ -48,13 +48,20 @@ pub fn controller(token: &str, deploy: Option<Target>, build: Option<Target>) ->
     render(controller_config(token, deploy, build))
 }
 
-pub fn server() -> String {
-    render(json!({"mode": "server", "version": VERSION}))
+/// The server's own page. `operations` is what it may start: nothing in developer mode.
+pub fn server(mode: Mode) -> String {
+    let operations: Vec<_> = Operation::ALL
+        .iter()
+        .filter(|op| mode == Mode::General && op.web_maintenance())
+        .map(|op| json!({"action": op.action()}))
+        .collect();
+    render(json!({"mode": "server", "version": VERSION, "operations": operations}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Mode;
 
     #[test]
     fn operations_match_authoritative_policy() {
@@ -84,7 +91,15 @@ mod tests {
         let html = controller("</script><script>INJECTED</script>", None, None);
         assert!(!html.contains("</script><script>INJECTED"));
         assert!(html.contains("\\u003c/script>"));
-        let html = server();
+        for mode in [Mode::General, Mode::Developer] {
+            let data = server_page_config(mode);
+            assert_eq!(data["mode"], "server");
+            assert!(data.get("token").is_none());
+            assert!(data.get("profiles").is_none());
+        }
+    }
+    fn server_page_config(mode: Mode) -> Value {
+        let html = server(mode);
         let config = html
             .split(r#"<script id="rsk-config" type="application/json">"#)
             .nth(1)
@@ -92,11 +107,20 @@ mod tests {
             .split("</script>")
             .next()
             .unwrap();
-        let data: Value = serde_json::from_str(config).unwrap();
-        assert_eq!(data["mode"], "server");
-        assert!(data.get("token").is_none());
-        assert!(data.get("profiles").is_none());
-        assert!(data.get("operations").is_none());
+        serde_json::from_str(config).unwrap()
+    }
+    #[test]
+    fn only_general_mode_offers_operations_on_the_server_page() {
+        assert_eq!(
+            server_page_config(Mode::General)["operations"],
+            json!([
+                {"action":"lab-setup"},
+                {"action":"test"},
+                {"action":"rollback"},
+                {"action":"repair"},
+            ])
+        );
+        assert_eq!(server_page_config(Mode::Developer)["operations"], json!([]));
     }
     #[test]
     fn each_profile_is_shown_under_its_own_role() {

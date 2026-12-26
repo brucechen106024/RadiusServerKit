@@ -173,7 +173,6 @@ pub async fn start(project: PathBuf) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
 
     /// The build profile differs from the deployment one, so a mix-up shows.
     const PROFILE: fn(bool) -> Result<Target> = |build| {
@@ -230,17 +229,9 @@ mod tests {
         send_to(serve(json!({"state":"idle"})).await, request).await
     }
     async fn send_to(host: String, request: String) -> (u16, String) {
-        let request = request.replace("{host}", &host);
-        let response = tokio::task::spawn_blocking(move || {
-            let mut stream = std::net::TcpStream::connect(host).unwrap();
-            let _ = stream.write_all(request.as_bytes());
-            let mut response = String::new();
-            let _ = stream.read_to_string(&mut response);
-            response
-        })
-        .await
-        .unwrap();
-        (response[9..12].parse().unwrap(), response)
+        tokio::task::spawn_blocking(move || rsk_core::testing::http(&host, &request))
+            .await
+            .unwrap()
     }
     async fn post_from(host: &str, origin: &str, token: &str, body: String) -> (u16, String) {
         send(format!(
