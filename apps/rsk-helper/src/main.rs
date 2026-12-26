@@ -1,3 +1,6 @@
+// Its socket is Linux only, so elsewhere only the tests use it.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod admin;
 use anyhow::{bail, Result};
 use rsk_core::Status;
 use std::{path::Path, process::ExitCode};
@@ -15,6 +18,10 @@ fn run() -> Result<u8> {
     let action = args.first().map(String::as_str).unwrap_or("");
     check_arguments(&args)?;
     match action {
+        "admin-serve" => {
+            admin_serve()?;
+            Ok(0)
+        }
         "init" => {
             let conf = Path::new("/etc/radiusserverkit");
             let pki = conf.join("pki");
@@ -85,7 +92,7 @@ fn run() -> Result<u8> {
 fn check_arguments(args: &[String]) -> Result<()> {
     let (accepted, usage): (&[usize], &str) = match args.first().map(String::as_str) {
         Some("lab-preflight") => return Ok(()),
-        Some("init") => (&[1], "No arguments accepted for init"),
+        Some("init" | "admin-serve") => (&[1], "No arguments accepted"),
         Some("lab-direct" | "lab-wired" | "lab-wired-keep" | "lab-wireless") => {
             (&[1], "Unexpected extra arguments")
         }
@@ -111,6 +118,16 @@ fn check_arguments(args: &[String]) -> Result<()> {
     }
     Ok(())
 }
+/// Run by rsk-admin.service: only the web service's account may connect.
+#[cfg(target_os = "linux")]
+fn admin_serve() -> Result<()> {
+    let web = admin::socket::uid_of("rskweb")?;
+    admin::serve(Path::new("/run/radiusserverkit/admin.sock"), web)
+}
+#[cfg(not(target_os = "linux"))]
+fn admin_serve() -> Result<()> {
+    bail!("The management service runs on Linux only")
+}
 fn lab_mode(action: &str) -> (&'static str, bool) {
     match action {
         "lab-direct" => ("direct", false),
@@ -135,6 +152,7 @@ mod tests {
     fn every_action_takes_a_fixed_number_of_arguments() {
         for good in [
             "init",
+            "admin-serve",
             "lab-direct",
             "lab-wired-keep",
             "lab-preflight",
@@ -153,6 +171,7 @@ mod tests {
             "",
             "rm",
             "init x",
+            "admin-serve x",
             "lab-wired x",
             "pki-init-ca d",
             "pki-sign d i c",

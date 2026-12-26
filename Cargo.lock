@@ -623,6 +623,7 @@ name = "rsk-helper"
 version = "0.2.0-alpha.1"
 dependencies = [
  "anyhow",
+ "libc",
  "rsk-core",
  "rsk-lab",
  "rsk-pki",
