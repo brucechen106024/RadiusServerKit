@@ -166,6 +166,107 @@ build_release.bat --all
 
 改過原始碼後要重跑 `build_release.bat --all`，否則部署會因為檔案和原始碼不一致而拒絕。
 
+## 8. 指令速查（可直接貼上）
+
+開發與驗收時實際用過的指令。自動化時由腳本提供密碼的地方，這裡改成由你輸入。
+
+**先設定一次**（命令提示字元；換成你的值）
+
+```bat
+set RSK_HOST=伺服器IP
+set RSK_USER=帳號
+set RSK_FP=SHA256:指紋
+```
+
+**部署**
+
+```bat
+provision.bat --confirm --host %RSK_HOST% --username %RSK_USER% --fingerprint %RSK_FP%
+provision.bat --confirm
+deploy.bat --confirm --interactive
+```
+
+**檢查與測試**
+
+```bat
+radius.bat verify-release
+status.bat
+radius.bat check
+radius.bat lab-preflight --interactive
+radius.bat lab-setup --confirm --interactive
+test.bat --confirm --interactive
+radius.bat report --interactive
+radius.bat repair --confirm --interactive
+```
+
+**不在終端機輸入密碼**（PowerShell，跳出視窗詢問；不要把密碼寫在指令裡）
+
+```powershell
+(Get-Credential -UserName 帳號 -Message sudo).GetNetworkCredential().Password | .\radius.bat deploy --confirm --sudo-password-stdin
+```
+
+**登入伺服器查看**
+
+```bat
+ssh -t %RSK_USER%@%RSK_HOST%
+```
+
+登入後可直接貼上：
+
+```bash
+systemctl is-active rsk-radius rsk-web rsk-nginx mariadb     # 四個 active
+systemctl is-enabled rsk-radius rsk-web rsk-nginx mariadb    # 四個 enabled
+ss -lntu                                                     # 除了 SSH，服務都只聽 127.0.0.1 / ::1
+curl -sk -o /dev/null -w "%{http_code}\n" https://127.0.0.1/  # 未登入應為 401
+curl -sk -u admin -o /dev/null -w "%{http_code}\n" https://127.0.0.1/   # 輸入網頁密碼，應為 200
+ls -d /tmp/rsk-* ; ip netns list                             # 應沒有殘留
+ls /usr/sbin/policy-rc.d                                     # 應回報不存在
+sudo cat /etc/radiusserverkit/admin-initial-password
+sudo openssl x509 -in /etc/radiusserverkit/web.pem -noout -fingerprint -sha256
+sudo journalctl -u rsk-radius -u rsk-web -u rsk-nginx -n 50 --no-pager
+```
+
+部署卡在套件安裝時，查是誰佔著鎖（沒有輸出代表沒人佔用）：
+
+```bash
+sudo fuser -v /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock
+```
+
+**開網頁**
+
+```bat
+open_webui.bat
+radius.bat tunnel
+radius.bat tunnel --local-port 9443
+```
+
+**開發與打包**
+
+```bat
+build_release.bat --all
+verify.bat
+verify.bat --browser
+package_source.bat
+package_product.bat
+```
+
+`verify.bat` 需要 Node.js；`--browser` 另需 Playwright 與 Chromium（裝在版本庫以外，不是產品執行環境）：
+
+```bat
+npm install --prefix %TEMP%\rsk-pw playwright@1
+npx --prefix %TEMP%\rsk-pw playwright install chromium
+set NODE_PATH=%TEMP%\rsk-pw\node_modules
+verify.bat --browser
+```
+
+Ubuntu 編譯主機上，在原始碼目錄：
+
+```bash
+cargo test --locked --workspace
+bash tests/shell/run.sh
+bash tests/test_manage_dispatch.sh
+```
+
 ## 更多
 
 - 已驗證與未驗證的項目、已知限制：[VALIDATION.md](VALIDATION.md)
