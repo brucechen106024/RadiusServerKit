@@ -1,4 +1,9 @@
 //! Non-root, read-only Ubuntu management service; Nginx is the authenticated HTTPS ingress.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Task 4 puts it in front of the routes")
+)]
+mod auth;
 use axum::{
     extract::Path as AxumPath,
     http::{header, StatusCode},
