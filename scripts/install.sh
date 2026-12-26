@@ -17,6 +17,7 @@ exec 9>/run/lock/radiusserverkit-deploy.lock
 flock -n 9 || { echo "Deployment in progress"; exit 2; }
 mode="$(resolve_mode "$asked_mode")"
 check_machine
+remember_first_mode "$mode"
 first=0; [[ -f "$CONF/managed" ]] || first=1
 install_packages "$first"
 if ! id rskweb >/dev/null 2>&1; then useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin rskweb; fi

@@ -38,10 +38,46 @@ expect_status 0 ensure_web_cert general 2001:db8::5
 # A host cannot add names of its own, and a failed attempt keeps what was there.
 expect_status 2 ensure_web_cert general 'x,IP:198.51.100.1'; says BLOCKED
 ADDRS="10.9.9.9"
-openssl(){ if [[ $1 == req ]]; then echo partial > "$CONF/web.key.new"; return 1; fi; command openssl "$@"; }
+# Fails half way, having written wherever it was told to.
+openssl(){
+    [[ $1 == req ]] || { command openssl "$@"; return; }
+    while (( $# )); do [[ $1 != -keyout && $1 != -out ]] || echo partial > "$2"; shift; done
+    return 1
+}
 expect_status 1 ensure_web_cert general ""; says "FAIL:"
 unset -f openssl
 [[ "$(sums)" == "$before" && -z "$(find "$CONF" -name '*.new')" ]] || fail "a failed attempt changed the certificate"
+
+# A key that is already there may be someone's only copy, say one waiting for its certificate:
+# it is put aside, never over an earlier copy.
+kept(){ find "$CONF" -name 'web.key.kept*' | sort; }
+holds(){ local f; for f in $(kept); do [[ "$(cat "$f")" != "$1" ]] || return 0; done; return 1; }
+pair(){ [[ "$(openssl x509 -in "$pem" -noout -pubkey)" == "$(openssl pkey -in "$key" -pubout)" ]] || fail "key does not belong to the certificate"; }
+rm -f "$pem" "$CONF"/web.key.kept*
+for theirs in "first key" "second key"; do
+    rm -f "$pem"; echo "$theirs" > "$key"; chmod 640 "$key"
+    expect_status 0 ensure_web_cert general ""; says "WARNING:"
+    holds "$theirs" || fail "$theirs was lost"
+    says "$(find "$CONF" -name 'web.key.kept*' -newer "$TMP/calls" | head -1)"
+    pair
+    touch "$TMP/calls"
+done
+holds "first key" || fail "an earlier copy was overwritten"
+for f in $(kept); do [[ "$(stat -c %a "$f")" == 600 ]] || fail "kept key is readable"; done
+# Also when one of ours is made again: the key may no longer be the one it was made with.
+echo "third key" > "$key"; ADDRS="10.4.4.4"
+expect_status 0 ensure_web_cert general ""; says "WARNING:"
+holds "third key" || fail "key replaced without a copy"; pair
+# An empty certificate is no certificate, and nothing of anyone's.
+: > "$pem"; expect_status 0 ensure_web_cert developer ""; pair
+# A first run stopped between the two renames leaves a key alone; the next run finishes the job.
+rm -f "$pem" "$key" "$CONF"/web.key.kept*
+mv(){ [[ $2 != *web.pem.new ]] || return 1; command mv "$@"; }
+expect_status 1 ensure_web_cert general ""
+unset -f mv
+[[ -f "$key" && ! -e "$pem" ]] || fail "not the interrupted state"
+expect_status 0 ensure_web_cert general ""; pair
+[[ -z "$(find "$CONF" -name '*.new')" ]] || fail "temporary files left"
 
 # Anyone else's certificate stays as it is, byte for byte, permissions included.
 keeps_theirs(){

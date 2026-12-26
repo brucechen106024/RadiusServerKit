@@ -22,9 +22,18 @@ resolve_mode(){
     echo "$mode"
 }
 # World readable whatever the umask: the web service runs as another user.
-write_mode(){
+save_mode(){
     mode_known "$1" || return
-    printf '%s\n' "$1" > "$CONF/mode" && chmod 644 "$CONF/mode" || return 1
+    printf '%s\n' "$1" > "$CONF/mode" && chmod 644 "$CONF/mode"
+}
+# A first installation that fails must find its mode again on a plain retry. An existing
+# installation is left alone until the switch itself.
+remember_first_mode(){
+    [[ ! -f "$CONF/managed" ]] || return 0
+    save_mode "$1"
+}
+write_mode(){
+    save_mode "$1" || return
     [[ $1 != general ]] || warn_password_file
 }
 # In general mode the web service checks the password itself, and only knows bcrypt.

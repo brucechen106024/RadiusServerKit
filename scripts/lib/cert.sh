@@ -21,6 +21,14 @@ web_cert_missing(){
     done
     echo "${missing[*]}"
 }
+# A key that is already there may be someone's only copy: it goes aside under a new name.
+keep_key(){
+    local copy
+    [[ -s "$CONF/web.key" ]] || return 0
+    copy="$(mktemp "$CONF/web.key.kept.XXXXXX")" || return 1
+    if ! cp "$CONF/web.key" "$copy"; then rm -f "$copy"; return 1; fi
+    echo "WARNING: the web key that was there is kept as $copy" >&2
+}
 # Made beside the old pair and moved over it, so a failed attempt changes nothing.
 new_web_cert(){
     local name san=DNS:radiusserverkit key="$CONF/web.key.new" pem="$CONF/web.pem.new"
@@ -32,6 +40,7 @@ new_web_cert(){
         rm -f "$key" "$pem"
         echo "FAIL: could not make the web certificate" >&2; return 1
     fi
+    keep_key || { rm -f "$key" "$pem"; echo "FAIL: could not keep the old web key; nothing replaced" >&2; return 1; }
     chmod 600 "$key" && chmod 644 "$pem" && mv -f "$key" "$CONF/web.key" && mv -f "$pem" "$CONF/web.pem"
 }
 # $1 the mode, $2 the host. Makes the certificate if there is none. One of ours that lacks an
@@ -42,7 +51,8 @@ ensure_web_cert(){
     [[ -z $host || $host =~ ^[A-Za-z0-9][A-Za-z0-9.:_-]*$ ]] || { echo "BLOCKED: invalid host name" >&2; return 2; }
     list="$(web_addresses "$host")" || return 1
     mapfile -t names <<< "$list"
-    if [[ -e "$CONF/web.pem" || -L "$CONF/web.pem" ]]; then
+    # An empty file is no certificate; a link that leads nowhere is still someone's.
+    if [[ -s "$CONF/web.pem" || ( -L "$CONF/web.pem" && ! -e "$CONF/web.pem" ) ]]; then
         [[ $mode != general ]] || missing="$(web_cert_missing "${names[@]}")"
         if ! web_cert_ours; then
             echo "WARNING: $CONF/web.pem was not made by this product; left unchanged${missing:+ (it does not name: $missing)}" >&2

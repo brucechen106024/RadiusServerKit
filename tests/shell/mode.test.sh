@@ -43,11 +43,46 @@ printf 'other:{SHA}x\nadmin:$2b$05$x\n' > "$CONF/web.htpasswd"
 expect_status 0 write_mode general
 ! grep -q WARNING "$TMP/out" || fail "warned about another account"
 
-# init_config marks the machine as installed, which would make a new one look like an old one:
-# the mode is settled before it, and nothing that can fail runs between it and writing the mode.
-line(){ grep -n "$1" "$ROOT/scripts/install.sh" | cut -d: -f1; }
-for step in 'resolve_mode ' '^ensure_web_cert ' '^init_config$' '^write_mode '; do
-    [[ "$(line "$step")" =~ ^[0-9]+$ ]] || fail "install.sh needs exactly one: $step"
+# Only a new machine has its mode recorded ahead of the installation.
+rm -f "$CONF/managed" "$CONF/mode"
+expect_status 0 remember_first_mode developer; resolves "" developer
+[[ "$(stat -c %a "$CONF/mode")" == 644 ]] || fail "mode file not readable by the web service"
+rm "$CONF/mode"; : > "$CONF/managed"
+expect_status 0 remember_first_mode general; [[ ! -e "$CONF/mode" ]] || fail "an existing installation was changed"
+resolves "" developer
+
+# install.sh itself, with the real mode block, stand-ins for the others and every path moved under
+# $TMP: what it passes on, and what a retry finds after a failure.
+src="$TMP/src"; fake_release "$src"
+for block in apt health preflight packages stage cert config units activate; do : > "$src/scripts/lib/$block.sh"; done
+cp "$ROOT/scripts/lib/mode.sh" "$src/scripts/lib/"
+cat > "$src/scripts/lib/apt.sh" <<'STUBS'
+step(){ echo "$*" >> "$CALLS"; [[ "${FAIL_AT:-}" != "$1" ]]; }
+check_platform(){ :; }; check_release(){ VER=0; }; check_machine(){ :; }
+install_packages(){ step packages; }; install_release(){ release="$1"; }
+ensure_web_cert(){ step cert "$@"; }
+init_config(){ step init; : > "$CONF/managed"; echo 'admin:$2y$05$synthetic' > "$CONF/web.htpasswd"; }
+write_units(){ :; }; activate_release(){ :; }
+flock(){ :; }; id(){ :; }; useradd(){ :; }; chown(){ :; }; systemctl(){ :; }; freeradius(){ :; }
+STUBS
+sed -e '/EUID == 0/d' -e '/^CONF=/d' -e '/^SYSTEMD=/d' -e "s|/run/|$TMP/run/|g" "$ROOT/scripts/install.sh" > "$TMP/install.sh"
+! grep -Eq '(^|[ =>])/(etc/(radiusserverkit|systemd)|opt|var|run)/' <(grep -v '^echo ' "$TMP/install.sh") || fail "a path of the real machine is left in the copy"
+install(){ CONF="$CONF" BASE="$BASE" DATA="$DATA" SYSTEMD="$SYSTEMD" CALLS="$CALLS" FAIL_AT="${FAIL_AT:-}" bash "$TMP/install.sh" "$src" "$@"; }
+fresh(){ rm -f "$CONF/managed" "$CONF/mode" "$CONF/web.htpasswd"; forget; }
+recorded(){ [[ "$(cat "$CONF/mode" 2>/dev/null)" == "$1" ]] || fail "mode recorded as '$(cat "$CONF/mode" 2>/dev/null)', not '$1'"; }
+
+fresh; expect_status 0 install developer server.example; recorded developer
+called "cert developer server.example" || fail "the requested mode or the host was dropped"
+fresh; expect_status 0 install "" ""; recorded general; called "cert general " || fail "certificate not made for the new mode"
+# A first installation that failed keeps what was asked for, at whatever step.
+for step in packages cert init; do
+    fresh; FAIL_AT=$step; expect_status 1 install developer server.example; FAIL_AT=""
+    expect_status 0 install; recorded developer
 done
-(( $(line 'resolve_mode ') < $(line '^ensure_web_cert ') && $(line '^ensure_web_cert ') < $(line '^init_config$') )) || fail "install.sh order"
-(( $(line '^write_mode ') == $(line '^init_config$') + 1 )) || fail "mode not written right after init_config"
+# An existing installation stays as it was, also when a switch fails early.
+fresh; : > "$CONF/managed"
+FAIL_AT=packages; expect_status 1 install general; FAIL_AT=""
+[[ ! -e "$CONF/mode" ]] || fail "a failed switch was recorded"
+expect_status 0 install; recorded developer
+expect_status 0 install general 192.0.2.7; recorded general
+called "cert general 192.0.2.7" || fail "switch not passed on"
