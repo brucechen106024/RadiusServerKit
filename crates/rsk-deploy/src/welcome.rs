@@ -339,6 +339,35 @@ mod tests {
         assert!(matches!(access.password, InitialPassword::Unreadable));
     }
     #[test]
+    fn a_read_that_exits_nonzero_or_gives_no_plain_word_is_unreadable() {
+        for (code, output) in [(1, SECRET), (0, ""), (0, "two words"), (0, "a\u{1b}[2J")] {
+            let remote = FakeRemote::new();
+            remote.reply("cat /etc/radiusserverkit/mode", 0, "general\n");
+            remote.reply(
+                "cat /etc/radiusserverkit/admin-initial-password",
+                code,
+                output,
+            );
+            let access = web_access(&remote, &password(), "192.0.2.1", true, true).unwrap();
+            assert!(
+                matches!(access.password, InitialPassword::Unreadable),
+                "{code} {output:?}"
+            );
+        }
+    }
+    #[test]
+    fn a_terminal_run_that_fails_leaves_the_password_unreadable() {
+        let lost = server("general\n");
+        lost.fail("sh -c", "Remote operation failed: exit status: 1");
+        let exited = server("general\n");
+        exited.reply("sh -c", 1, "");
+        for remote in [lost, exited] {
+            let auth = SudoAuth::Interactive;
+            let access = web_access(&remote, &auth, "192.0.2.1", true, true).unwrap();
+            assert!(matches!(access.password, InitialPassword::Unreadable));
+        }
+    }
+    #[test]
     fn a_password_the_server_printed_itself_is_said_to_be_in_the_terminal() {
         let remote = server("general\n");
         let auth = SudoAuth::Interactive;
