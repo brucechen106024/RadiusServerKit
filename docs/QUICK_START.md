@@ -176,7 +176,7 @@ sudo cat /etc/radiusserverkit/admin-initial-password
 改密碼（改完刪掉初始密碼檔）：
 
 ```bash
-sudo htpasswd /etc/radiusserverkit/web.htpasswd admin
+sudo htpasswd -B /etc/radiusserverkit/web.htpasswd admin
 sudo rm /etc/radiusserverkit/admin-initial-password
 ```
 

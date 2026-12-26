@@ -91,6 +91,7 @@
 
 **Interfaces — Produces:** `maintenanceState({action, job, confirmed, connected, tools}) -> {startDisabled, hint}`
 
+- [ ] the page stops polling after 401 or 429 (a stale password would use up the five tries)
 - [ ] 測試：未勾確認、工作 `running`／`overdue`、斷線時按鈕停用；缺工具時 `test` 停用且提示先安裝；`rollback` 需第二次確認，取消則不送出；送出後確認框清除；請求帶 `X-RSK-Request`；輪詢失敗顯示「重新連線中」，恢復後顯示結果；`operations` 為空時沒有維護區塊
 - [ ] `node tests/run.js webui` 失敗 → 實作 → 通過（有 Chromium 時加 `--browser`）→ commit
 
@@ -104,6 +105,7 @@
 - `install.sh <release> [mode] [host]`
 - `write_mode <mode>`：寫 `$CONF/mode` 並 `chmod 644`（`install.sh` 的 `umask 027` 會讓 `rskweb` 讀不到）
 
+- [ ] switching to general mode with a non-bcrypt password file prints a WARNING saying how to reset it with htpasswd -B
 - [ ] 測試：`umask 027` 下 `write_mode` 的檔案仍是 644；`resolve_mode` 四種來源；現有安裝無 `mode` 檔 → `developer`；無法辨識的值被拒絕。憑證：沒有 → 產生；本產品的（subject 與 issuer 皆 `CN=radiusserverkit`）缺位址且一般模式 → 重產；齊全 → 不動；他人的憑證 → 位元組完全不變並印出 `WARNING:`
 - [ ] `bash tests/shell/run.sh mode cert` 失敗 → 實作 → 通過 → commit
 

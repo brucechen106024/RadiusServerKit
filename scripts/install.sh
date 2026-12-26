@@ -28,5 +28,5 @@ write_units
 freeradius -XC -d "$CONF/raddb" >/dev/null
 activate_release "$release"
 echo "Installation completed. Production RADIUS and HTTPS bind loopback only. Physical NAS, SQL integration and external HTTPS exposure require explicit configuration."
-echo "Read initial admin password using sudo cat /etc/radiusserverkit/admin-initial-password, then change with sudo htpasswd /etc/radiusserverkit/web.htpasswd admin"
+echo "Read initial admin password using sudo cat /etc/radiusserverkit/admin-initial-password, then change with sudo htpasswd -B /etc/radiusserverkit/web.htpasswd admin"
 echo "SSH tunnel: ssh -L 8443:127.0.0.1:443 user@host; browse https://localhost:8443 after verifying certificate."

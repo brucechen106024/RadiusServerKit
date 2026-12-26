@@ -76,6 +76,8 @@ impl Guard {
         let text = fs::read_to_string(&self.htpasswd).ok()?;
         text.lines()
             .find_map(|line| line.strip_prefix(USER)?.strip_prefix(':'))
+            // Only bcrypt is checked here; `htpasswd` without -B writes another kind.
+            .filter(|hash| hash.starts_with("$2"))
             .map(str::to_owned)
     }
     fn failures(&self) -> MutexGuard<'_, Failures> {
@@ -174,6 +176,17 @@ mod tests {
         assert_eq!(try_as(&guard, "right:pass", "a"), Verdict::Ok);
     }
     #[test]
+    fn a_hash_that_is_not_bcrypt_locks_nobody() {
+        let (dir, guard) = guard();
+        let file = dir.path().join("web.htpasswd");
+        fs::write(&file, "admin:$apr1$abcdefgh$0123456789012345678901\n").unwrap();
+        for _ in 0..6 {
+            assert_eq!(try_as(&guard, "right:pass", "a"), Verdict::Denied);
+        }
+        write_password(&file, "right:pass");
+        assert_eq!(try_as(&guard, "right:pass", "a"), Verdict::Ok);
+    }
+    #[test]
     fn a_request_without_credentials_is_not_counted() {
         let (_dir, guard) = guard();
         for _ in 0..20 {
@@ -235,6 +248,8 @@ mod tests {
     fn the_table_of_sources_stays_bounded_and_keeps_its_locks() {
         let (_dir, guard) = guard();
         fail(&guard, 5, "locked");
+        // Now the locked source is the oldest entry.
+        wait(1);
         for n in 0..SOURCES + 10 {
             assert_eq!(
                 guard.check(Some("Basic !"), &n.to_string()),
