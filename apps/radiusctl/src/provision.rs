@@ -1,7 +1,7 @@
 //! One command for a whole installation: enroll, deploy and test, stopping at the first failure.
 use crate::Backend;
 use anyhow::{Context, Result};
-use rsk_core::{Operation, Outcome, SudoAuth, Target};
+use rsk_core::{Mode, Operation, Outcome, SudoAuth, Target};
 use std::path::Path;
 
 /// In order. Status follows the deployment and again the tests, which start and stop services.
@@ -45,7 +45,13 @@ fn warnings(result: &Outcome) -> impl Iterator<Item = &str> {
         .filter(|line| line.starts_with("WARNING:"))
 }
 
-pub(crate) fn run(backend: Backend, project: &Path, target: Target, auth: SudoAuth) -> Result<u8> {
+pub(crate) fn run(
+    backend: Backend,
+    project: &Path,
+    target: Target,
+    auth: SudoAuth,
+    mode: Option<Mode>,
+) -> Result<u8> {
     // Before anything on the host changes: a stale build would only fail at the deployment.
     (backend.verify)(project).with_context(|| {
         let rest: Vec<_> = STEPS.iter().map(|op| op.action()).collect();
@@ -58,7 +64,8 @@ pub(crate) fn run(backend: Backend, project: &Path, target: Target, auth: SudoAu
     (backend.enroll)(target.clone()).with_context(|| halted(&[], "enroll", &STEPS))?;
     for (at, op) in STEPS.into_iter().enumerate() {
         println!("== {}", op.action());
-        let result = (backend.execute)(target.clone(), op, project, true, auth.for_step(op))
+        let mode = mode.filter(|_| op == Operation::Deploy);
+        let result = (backend.execute)(target.clone(), op, project, true, auth.for_step(op), mode)
             .with_context(|| stopped(at))?;
         for line in warnings(&result) {
             (backend.say)(line);
@@ -116,13 +123,14 @@ mod tests {
             },
             prompt: || SudoPassword::new(b"typed".to_vec()),
             say: |line| SAID.with(|said| said.borrow_mut().push(line.into())),
-            execute: |_, op, _, confirm, auth| {
+            execute: |_, op, _, confirm, auth, mode| {
                 let auth = match auth {
                     SudoAuth::Password(p) => String::from_utf8_lossy(&p.line()).trim().to_string(),
                     SudoAuth::Interactive => "interactive".into(),
                     SudoAuth::NonInteractive => "-n".into(),
                 };
-                log(format!("{} {confirm} {auth}", op.action()));
+                let mode = mode.map_or(String::new(), |m| format!(" {}", m.as_str()));
+                log(format!("{} {confirm} {auth}{mode}", op.action()));
                 outcome(0)
             },
         }
@@ -136,6 +144,7 @@ mod tests {
             Path::new("kit"),
             rsk_core::testing::target(),
             password(),
+            None,
         )
     }
 
@@ -158,9 +167,20 @@ mod tests {
         );
     }
     #[test]
+    fn only_the_deployment_is_told_the_mode() {
+        let target = rsk_core::testing::target();
+        let mode = Some(Mode::Developer);
+        run(backend(), Path::new("kit"), target, password(), mode).unwrap();
+        let told: Vec<_> = calls()
+            .into_iter()
+            .filter(|call| call.ends_with(" developer"))
+            .collect();
+        assert_eq!(told, ["deploy true pw developer"]);
+    }
+    #[test]
     fn a_failing_step_ends_the_run() {
         let failing = Backend {
-            execute: |_, op, _, _, _| {
+            execute: |_, op, _, _, _, _| {
                 log(op.action().into());
                 outcome(if op == Operation::Deploy { 2 } else { 0 })
             },
@@ -175,7 +195,7 @@ mod tests {
     #[test]
     fn nothing_runs_after_whichever_step_fails() {
         let failing = Backend {
-            execute: |_, op, _, _, _| {
+            execute: |_, op, _, _, _, _| {
                 log(op.action().into());
                 outcome(i32::from(calls().len() == FAIL_AT.get() + 3))
             },
@@ -196,7 +216,7 @@ mod tests {
             "Stopped at lab-preflight. Completed: enroll, check, deploy, status, lab-setup. Not run: test, status."
         );
         let failing = Backend {
-            execute: |_, op, _, _, _| match op {
+            execute: |_, op, _, _, _, _| match op {
                 Operation::Deploy => bail!("sudo authentication failed"),
                 _ => outcome(0),
             },
@@ -212,7 +232,7 @@ mod tests {
     #[test]
     fn warnings_of_a_step_that_succeeded_are_passed_on() {
         let warned = Backend {
-            execute: |_, op, _, _, _| {
+            execute: |_, op, _, _, _, _| {
                 let mut out = outcome(0)?;
                 if op == Operation::Deploy {
                     out.stdout = "unpacked\n".into();
@@ -228,7 +248,7 @@ mod tests {
     #[test]
     fn a_step_that_exits_nonzero_is_named_along_with_what_did_not_run() {
         let failing = Backend {
-            execute: |_, op, _, _, _| outcome(i32::from(op == Operation::Deploy) * 2),
+            execute: |_, op, _, _, _, _| outcome(i32::from(op == Operation::Deploy) * 2),
             ..backend()
         };
         assert_eq!(provision(failing).unwrap(), 1);

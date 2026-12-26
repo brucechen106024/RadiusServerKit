@@ -128,7 +128,7 @@ async fn start_job(
         // A panic must not leave the job `running`: every later request would be refused.
         // Its payload is arbitrary text, so it is not reported.
         let result = catch_unwind(AssertUnwindSafe(|| {
-            execute(target, op, &project, req.confirm, auth)
+            execute(target, op, &project, req.confirm, auth, None)
         }))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("Operation crashed; remote state unknown")));
         if let Ok(mut j) = job.lock() {
@@ -190,7 +190,9 @@ mod tests {
         enroll: |_| panic!("the web UI does not enroll"),
         prompt: || panic!("the web UI has its own password field"),
         say: |_| panic!("only provision speaks through the backend"),
-        execute: |_, op, _, _, _| match op {
+        // A web deployment leaves the server's mode as it is.
+        execute: |_, op, _, _, _, mode| match op {
+            _ if mode.is_some() => panic!("the web UI asked for a mode"),
             Operation::Report => anyhow::bail!("no route"),
             Operation::Check => panic!("SECRETMARK"),
             // Still running when the next request arrives.

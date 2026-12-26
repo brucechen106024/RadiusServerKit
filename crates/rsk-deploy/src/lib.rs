@@ -8,7 +8,7 @@ use archive::send_verified;
 use linux_build::build_on;
 pub use manifest::verify_local_release;
 use release::stage_release;
-use rsk_core::{Operation, Outcome, SudoAuth, Target};
+use rsk_core::{Mode, Operation, Outcome, SudoAuth, Target};
 use rsk_ssh::{staging, Remote, Ssh};
 use std::path::Path;
 
@@ -21,8 +21,10 @@ pub fn run_operation(
     project: &Path,
     confirm: bool,
     auth: SudoAuth,
+    mode: Option<Mode>,
 ) -> Result<Outcome> {
-    run_with(|| Ssh::new(target), op, project, confirm, auth)
+    let host = target.host.clone();
+    run_with(|| Ssh::new(target), op, project, confirm, auth, mode, &host)
 }
 
 /// The checks come first: `connect` is what reaches the SSH client and the user's state.
@@ -32,6 +34,8 @@ fn run_with<R: Remote>(
     project: &Path,
     confirm: bool,
     auth: SudoAuth,
+    mode: Option<Mode>,
+    host: &str,
 ) -> Result<Outcome> {
     if op.needs_confirmation() && !confirm {
         bail!("Explicit confirmation required: {}", op.action());
@@ -40,11 +44,18 @@ fn run_with<R: Remote>(
     if op == Operation::BuildLinux {
         return build_on(connect, project, &project.join("bin/linux"));
     }
-    operate(&connect()?, op, project, &auth)
+    operate(&connect()?, op, project, &auth, mode, host)
 }
 
 /// The remote part of an operation; `run_operation` has checked confirmation and authentication.
-fn operate(ssh: &dyn Remote, op: Operation, project: &Path, auth: &SudoAuth) -> Result<Outcome> {
+fn operate(
+    ssh: &dyn Remote,
+    op: Operation,
+    project: &Path,
+    auth: &SudoAuth,
+    mode: Option<Mode>,
+    host: &str,
+) -> Result<Outcome> {
     match op {
         Operation::Check => ssh.exec(&["sh", "-c", CHECK], false),
         Operation::Deploy | Operation::Update => {
@@ -52,8 +63,12 @@ fn operate(ssh: &dyn Remote, op: Operation, project: &Path, auth: &SudoAuth) -> 
             let stage = staging(ssh)?;
             send_verified(&stage, Path::new(&archive))?;
             let script = format!("{}/scripts/install.sh", stage.path());
+            // An empty mode leaves the server's as it is; the host is one more name for the
+            // web certificate.
+            let mode = mode.map_or("", Mode::as_str);
+            let install = ["bash", &script, stage.path(), mode, host];
             // install.sh restores the previous release on TERM, so it may be timed out remotely.
-            let run = ssh.exec_sudo(&["bash", &script, stage.path()], auth, true);
+            let run = ssh.exec_sudo(&install, auth, true);
             // Neither a lost connection nor an expired deadline stops the installer, which is
             // still reading these files.
             let lost = match &run {
@@ -103,7 +118,7 @@ mod auth_tests {
         let auth = SudoAuth::Password(SudoPassword::new(b"synthetic".to_vec()).unwrap());
         // A guard that is gone would reach this, not the real SSH client or user state.
         let never = || -> Result<FakeRemote> { panic!("connected") };
-        run_with(never, op, Path::new("."), confirm, auth)
+        run_with(never, op, Path::new("."), confirm, auth, None, "192.0.2.1")
             .unwrap_err()
             .to_string()
     }
@@ -125,7 +140,14 @@ mod dispatch_tests {
     use rsk_ssh::testing::{FakeRemote, STAGE};
 
     fn run(remote: &FakeRemote, op: Operation, project: &Path) -> Result<Outcome> {
-        operate(remote, op, project, &SudoAuth::NonInteractive)
+        operate(
+            remote,
+            op,
+            project,
+            &SudoAuth::NonInteractive,
+            None,
+            "192.0.2.1",
+        )
     }
     fn project() -> TempDir {
         let dir = TempDir::new().unwrap();
@@ -159,7 +181,8 @@ mod dispatch_tests {
             let remote = FakeRemote::new();
             run(&remote, op, dir.path()).unwrap();
             let calls = remote.calls();
-            let install = format!("sudo timeout bash {STAGE}/scripts/install.sh {STAGE}");
+            let install =
+                format!("sudo timeout bash {STAGE}/scripts/install.sh {STAGE}  192.0.2.1");
             let extracted = calls
                 .iter()
                 .position(|c| c.starts_with("tar -xzf"))
@@ -167,6 +190,24 @@ mod dispatch_tests {
             let installed = calls.iter().position(|c| *c == install).unwrap();
             assert!(extracted < installed, "{calls:?}");
             assert_eq!(calls.last().unwrap(), &format!("rm -rf -- {STAGE}"));
+        }
+    }
+    #[test]
+    fn the_installer_is_given_the_mode_and_the_host() {
+        let dir = project();
+        // With no mode the argument is empty, so that the host stays the third one.
+        for (mode, word) in [
+            (None, ""),
+            (Some(Mode::General), "general"),
+            (Some(Mode::Developer), "developer"),
+        ] {
+            let remote = FakeRemote::new();
+            let auth = SudoAuth::NonInteractive;
+            let op = Operation::Deploy;
+            operate(&remote, op, dir.path(), &auth, mode, "radius.lab").unwrap();
+            let install =
+                format!("sudo timeout bash {STAGE}/scripts/install.sh {STAGE} {word} radius.lab");
+            assert!(remote.calls().contains(&install), "{:?}", remote.calls());
         }
     }
     #[test]

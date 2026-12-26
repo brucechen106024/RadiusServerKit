@@ -2,7 +2,9 @@ mod local;
 mod provision;
 use anyhow::{bail, Context, Result};
 use clap::Parser;
-use rsk_core::{load_profile, load_target, Operation, Outcome, SudoAuth, SudoPassword, Target};
+use rsk_core::{
+    load_profile, load_target, Mode, Operation, Outcome, SudoAuth, SudoPassword, Target,
+};
 use rsk_ssh::Ssh;
 use std::{
     io::{IsTerminal, Read},
@@ -31,6 +33,17 @@ struct Cli {
     confirm: bool,
     #[arg(
         long,
+        conflicts_with = "developer",
+        help = "provision, deploy, update: serve the web page to the local network, with a sign-in"
+    )]
+    general: bool,
+    #[arg(
+        long,
+        help = "provision, deploy, update: serve the web page on the server itself only"
+    )]
+    developer: bool,
+    #[arg(
+        long,
         help = "Enroll dedicated Linux build profile instead of deployment profile"
     )]
     build_host: bool,
@@ -48,8 +61,18 @@ struct Cli {
     #[arg(long, default_value_t = 8443)]
     local_port: u16,
 }
+impl Cli {
+    /// The mode asked for; with neither flag the server keeps or chooses its own.
+    fn mode(&self) -> Option<Mode> {
+        match (self.general, self.developer) {
+            (true, _) => Some(Mode::General),
+            (_, true) => Some(Mode::Developer),
+            _ => None,
+        }
+    }
+}
 /// Runs one fixed operation; `rsk_deploy::run_operation` outside tests.
-type Execute = fn(Target, Operation, &Path, bool, SudoAuth) -> Result<Outcome>;
+type Execute = fn(Target, Operation, &Path, bool, SudoAuth, Option<Mode>) -> Result<Outcome>;
 /// What reaches the saved profiles and the remote hosts, for the CLI and the local WebUI.
 #[derive(Clone, Copy)]
 struct Backend {
@@ -139,6 +162,10 @@ async fn run_with(
     if cli.sudo_password_stdin && handled_locally(&cli.action) {
         bail!("--sudo-password-stdin applies to remote operations only");
     }
+    let mode = cli.mode();
+    if mode.is_some() && !matches!(cli.action.as_str(), "provision" | "deploy" | "update") {
+        bail!("--general and --developer apply to provision, deploy and update only");
+    }
     match cli.action.as_str() {
         "verify-release" => {
             rsk_deploy::verify_local_release(&cli.project)?;
@@ -188,7 +215,7 @@ async fn run_with(
                     stdin,
                 )?
             };
-            provision::run(backend, &cli.project, target, auth)
+            provision::run(backend, &cli.project, target, auth, mode)
         }
         "webui" => {
             local::start(cli.project).await?;
@@ -218,6 +245,7 @@ async fn run_with(
                 &cli.project,
                 cli.confirm,
                 auth,
+                mode,
             )?;
             println!("{}", serde_json::to_string_pretty(&result)?);
             Ok(if result.exit_code == 0 { 0 } else { 1 })
@@ -346,11 +374,14 @@ mod tests {
         };
         run_with(cli, backend, MustNotRead, false, false).await
     }
-    const NEVER: Execute = |_, _, _, _, _| panic!("nothing may run");
+    const NEVER: Execute = |_, _, _, _, _, _| panic!("nothing may run");
+    /// Ends the run by saying which mode the operation was given.
+    const MODE: Execute =
+        |_, op, _, _, _, mode| bail!("{} {:?}", op.action(), mode.map(Mode::as_str));
 
     #[tokio::test]
     async fn an_operation_runs_with_its_profile_and_confirmation() {
-        let echo: Execute = |target, op, project, confirm, _| {
+        let echo: Execute = |target, op, project, confirm, _, _| {
             bail!(
                 "{} {} {} {confirm}",
                 op.action(),
@@ -371,7 +402,7 @@ mod tests {
     }
     #[tokio::test]
     async fn the_exit_code_says_whether_the_operation_succeeded() {
-        let exits: Execute = |_, op, _, _, _| {
+        let exits: Execute = |_, op, _, _, _, _| {
             Ok(rsk_core::Outcome {
                 exit_code: if op == Operation::Status { 0 } else { 7 },
                 stdout: String::new(),
@@ -400,6 +431,41 @@ mod tests {
             assert!(error.contains(reason), "{args:?}: {error}");
         }
     }
+    #[tokio::test]
+    async fn a_deployment_is_told_the_mode_that_was_asked_for() {
+        for op in ["deploy", "update"] {
+            for (flag, mode) in [
+                (None, "None"),
+                (Some("--general"), r#"Some("general")"#),
+                (Some("--developer"), r#"Some("developer")"#),
+            ] {
+                let args: Vec<_> = [op, "--confirm"].into_iter().chain(flag).collect();
+                let error = dispatch(&args, MODE).await.unwrap_err().to_string();
+                assert_eq!(error, format!("{op} {mode}"));
+            }
+        }
+    }
+    #[test]
+    fn the_two_modes_cannot_both_be_asked_for() {
+        let args = ["radiusctl", "deploy", "--general", "--developer"];
+        let error = Cli::try_parse_from(args)
+            .err()
+            .expect("refused")
+            .to_string();
+        assert!(error.contains("cannot be used with"), "{error}");
+    }
+    #[tokio::test]
+    async fn a_mode_is_refused_by_everything_that_does_not_deploy() {
+        // Never webui or tunnel: see above.
+        for action in ["status", "repair", "rollback", "connect", "verify-release"] {
+            for flag in ["--general", "--developer"] {
+                let args = [action, "--confirm", flag];
+                let error = dispatch(&args, NEVER).await.unwrap_err().to_string();
+                assert!(error.contains("provision, deploy and update"), "{error}");
+            }
+        }
+    }
+
     #[test]
     fn local_commands_take_no_sudo_password() {
         for action in ["connect", "webui", "tunnel", "verify-release"] {
@@ -467,7 +533,7 @@ mod tests {
             enroll: |_| Ok(()),
             prompt: || SudoPassword::new(b"typed".to_vec()),
             say: |_| (),
-            execute: |_, op, _, _, auth| match (op, auth) {
+            execute: |_, op, _, _, auth, _| match (op, auth) {
                 (Operation::Deploy, SudoAuth::Password(p)) => {
                     bail!("got {:?}", p.line().as_slice())
                 }
@@ -485,6 +551,31 @@ mod tests {
             .unwrap_err();
         let got = format!("got {:?}", b"typed\n");
         assert!(format!("{error:#}").ends_with(&got), "{error:#}");
+    }
+    #[tokio::test]
+    async fn provision_passes_the_mode_to_its_deployment() {
+        let backend = Backend {
+            profile: PROFILES,
+            verify: |_| Ok(()),
+            enroll: |_| Ok(()),
+            prompt: || panic!("nothing may be asked"),
+            say: |_| (),
+            execute: |_, op, _, _, _, mode| match op {
+                Operation::Deploy => bail!("deploy {:?}", mode.map(Mode::as_str)),
+                _ => Ok(rsk_core::Outcome {
+                    exit_code: 0,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }),
+            },
+        };
+        let args = ["radiusctl", "provision", "--confirm", "--general"];
+        let cli = Cli::try_parse_from(args).unwrap();
+        let error = run_with(cli, backend, MustNotRead, false, false)
+            .await
+            .unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.ends_with(r#"deploy Some("general")"#), "{error}");
     }
     #[tokio::test]
     async fn provision_in_a_terminal_asks_for_the_password_before_it_starts() {
