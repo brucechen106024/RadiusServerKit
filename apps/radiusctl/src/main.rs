@@ -170,9 +170,10 @@ fn announce(backend: Backend, target: Target, auth: &SudoAuth, first: bool, term
                 print(&line);
             }
         }
-        Err(_) => (backend.say)(
-            "The deployment succeeded, but the server could not be asked for its web address.",
-        ),
+        Err(_) => (backend.say)(&format!(
+            "The deployment succeeded, but the server could not be asked for its web address.\n{}",
+            rsk_deploy::password_look_up()
+        )),
     }
 }
 /// Commands that run here rather than as a remote operation.
@@ -505,6 +506,8 @@ mod tests {
         let logged = logged();
         assert_eq!(logged[0], "deploy");
         assert!(logged[1].contains("deployment succeeded"), "{logged:?}");
+        let look_up = "sudo cat /etc/radiusserverkit/admin-initial-password";
+        assert!(logged[1].contains(look_up), "{logged:?}");
     }
     const NEVER: Execute = |_, _, _, _, _, _| panic!("nothing may run");
     /// Ends the run by saying which mode the operation was given.
@@ -574,6 +577,79 @@ mod tests {
                 let args: Vec<_> = [op, "--confirm"].into_iter().chain(flag).collect();
                 let error = dispatch(&args, MODE).await.unwrap_err().to_string();
                 assert_eq!(error, format!("{op} {mode}"));
+            }
+        }
+    }
+    /// What is logged by a successful `deploy` or `provision` from these two ends.
+    async fn installs(
+        action: &str,
+        stdin_is_terminal: bool,
+        stdout_is_terminal: bool,
+        first_install: fn(Target) -> Result<bool>,
+    ) -> Vec<String> {
+        let backend = Backend {
+            profile: PROFILES,
+            verify: |_| Ok(()),
+            enroll: |_| Ok(()),
+            // provision asks when both ends are a terminal.
+            prompt: || SudoPassword::new(b"typed".to_vec()),
+            say: |line| log(format!("say {line}")),
+            execute: DEPLOYS,
+            first_install,
+            welcome: |_, _, first, terminal| {
+                log(format!("welcome {first} {terminal}"));
+                Ok(vec!["the address".into()])
+            },
+            show: |line| log(format!("show {line}")),
+        };
+        let cli = Cli::try_parse_from(["radiusctl", action, "--confirm"]).unwrap();
+        let run = run_with(
+            cli,
+            backend,
+            MustNotRead,
+            stdin_is_terminal,
+            stdout_is_terminal,
+        );
+        assert_eq!(run.await.unwrap(), 0);
+        let mut logged = logged();
+        logged.retain(|entry| !STEPS_RUN.contains(&entry.as_str()));
+        logged
+    }
+    const STEPS_RUN: [&str; 6] = [
+        "check",
+        "deploy",
+        "status",
+        "lab-setup",
+        "lab-preflight",
+        "test",
+    ];
+    #[tokio::test]
+    async fn a_server_not_known_to_be_new_is_not_treated_as_new() {
+        for action in ["deploy", "provision"] {
+            // Already installed, or the look failed.
+            for looked in
+                [|_| Ok(false), |_| bail!("unreachable")] as [fn(Target) -> Result<bool>; 2]
+            {
+                let logged = installs(action, true, true, looked).await;
+                assert_eq!(logged[0], "welcome false true", "{action}");
+            }
+            let logged = installs(action, true, true, |_| Ok(true)).await;
+            assert_eq!(logged[0], "welcome true true", "{action}");
+        }
+    }
+    #[tokio::test]
+    async fn only_standard_output_decides_whether_there_is_a_terminal() {
+        // The password goes to standard output: what standard input is says nothing about it.
+        for action in ["deploy", "provision"] {
+            for (stdin, stdout, printed) in [(true, false, "say"), (false, true, "show")] {
+                assert_eq!(
+                    installs(action, stdin, stdout, |_| Ok(true)).await,
+                    [
+                        format!("welcome true {stdout}"),
+                        format!("{printed} the address"),
+                    ],
+                    "{action}"
+                );
             }
         }
     }

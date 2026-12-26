@@ -50,11 +50,14 @@ pub fn welcome(
         .flatten();
     match shown {
         Some(line) => lines.push(line),
-        None => lines.push(format!(
-            "Initial password, if it has not been changed: run on the server: sudo cat {PASSWORD}"
-        )),
+        None => lines.push(password_look_up()),
     }
     Ok(lines)
+}
+
+/// How to find the initial web password, for when it is not shown.
+pub fn password_look_up() -> String {
+    format!("Initial password, if it has not been changed: run on the server: sudo cat {PASSWORD}")
 }
 
 /// Whether the server is in general mode; without a readable mode file it is not.

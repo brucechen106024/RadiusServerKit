@@ -12,7 +12,7 @@ use release::stage_release;
 use rsk_core::{Mode, Operation, Outcome, SudoAuth, Target};
 use rsk_ssh::{staging, Remote, Ssh};
 use std::path::Path;
-pub use welcome::{is_first_install, welcome};
+pub use welcome::{is_first_install, password_look_up, welcome};
 
 /// What `check` reports; it fails when a command is missing that a deployment needs.
 const CHECK: &str = "set -e; cat /etc/os-release; uname -m; uname -r; df -h /; if command -v ss >/dev/null; then ss -lntu; fi; command -v apt-get; command -v systemctl";
