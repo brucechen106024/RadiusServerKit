@@ -5,7 +5,7 @@ const {page, reply, tick} = require("../support/dom");
 
 finish(async () => {
     const api = jobApi(), posts = api.posts;
-    const ui = page(scripts("common", "policy", "controller"), config,
+    const ui = page(scripts("common", "policy", "install", "controller"), config,
         async (url, options) => reply(...api.handle(options.method || "GET", options.body)));
     ui.run("controller()");
     await tick();

@@ -6,7 +6,7 @@ const windows = {linux:false, hasLinuxTarget:true};
 const names = result => result.checks.filter(check => !check[3]).map(check => check[0]);
 const command = result => result.checks.map(check => [check[1], ...check[2]].join(" "));
 
-const units = ["webui::common", "webui::controller", "webui::main", "webui::policy", "webui::server"];
+const units = ["webui::common", "webui::controller", "webui::install", "webui::main", "webui::policy", "webui::server"];
 
 // No block: everything that can run here.
 assert.deepEqual(names(plan([], windows)), ["format", "rust", "linux-typecheck", "runner", ...units, "ui-dom", "launchers"]);

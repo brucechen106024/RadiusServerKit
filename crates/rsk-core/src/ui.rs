@@ -8,6 +8,7 @@ const STYLE: &str = include_str!("../../../webui/styles.css");
 const SCRIPT: &str = concat!(
     include_str!("../../../webui/js/common.js"),
     include_str!("../../../webui/js/policy.js"),
+    include_str!("../../../webui/js/install.js"),
     include_str!("../../../webui/js/controller.js"),
     include_str!("../../../webui/js/server.js"),
     include_str!("../../../webui/js/main.js"),

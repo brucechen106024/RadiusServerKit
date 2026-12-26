@@ -4,9 +4,9 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const http = require("node:http");
 const { chromium } = require("playwright");
-const {build, deploy, controllerConfig:config, jobApi, serverStatus, serverReports, generalConfig, job, maintenanceApi, renderPage:render} = require("./support/ui_fixtures");
+const {build, deploy, controllerConfig:config, installApi, installJob, installed, webPassword, hostFingerprint, serverStatus, serverReports, generalConfig, job, maintenanceApi, renderPage:render} = require("./support/ui_fixtures");
 let mode = "controller", requests = [], serverBad = false;
-const api = jobApi(), posts = api.posts;
+const api = installApi(), posts = api.posts;
 const general = maintenanceApi(), jobHeaders = [];
 const server = http.createServer(async (req,res) => {
     requests.push([req.method,req.url]);
@@ -15,11 +15,11 @@ const server = http.createServer(async (req,res) => {
         res.end(type === "application/json" ? JSON.stringify(payload) : payload);
     };
     if (req.url === "/") return reply(200,render({controller:config,general:generalConfig}[mode]||{mode:"server",version:"fixture"}),"text/html");
-    if (mode==="controller" && req.url==="/api/job") {
+    if (mode==="controller" && ["/api/job","/api/fingerprint","/api/install"].includes(req.url)) {
         assert.equal(req.headers["x-rsk-token"],config.token);
         const parts=[];
         for await (const chunk of req) parts.push(chunk);
-        return reply(...api.handle(req.method,Buffer.concat(parts)));
+        return reply(...api.handle(req.method,Buffer.concat(parts),req.url));
     }
     if (mode==="general") {
         if (req.url==="/api/job" && req.method==="POST") jobHeaders.push(req.headers);
@@ -82,6 +82,56 @@ const server = http.createServer(async (req,res) => {
         await page.setViewportSize({width:375,height:812});
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
         if(process.env.RSK_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.RSK_SCREENSHOT_DIR,"controller.png"),fullPage:true});
+
+        // The installation section: fingerprint, both ticks, progress and the one-time password.
+        await page.setViewportSize({width:1280,height:900});
+        api.job={state:"idle"};
+        await page.goto(url);
+        const shot=async name=>{
+            if(!process.env.RSK_SCREENSHOT_DIR)return;
+            for (const [suffix,size] of [["desktop",{width:1280,height:900}],["narrow",{width:375,height:812}]]) {
+                await page.setViewportSize(size);
+                assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,name+" "+suffix);
+                await page.screenshot({path:path.join(process.env.RSK_SCREENSHOT_DIR,name+"-"+suffix+".png"),fullPage:true});
+            }
+            await page.setViewportSize({width:1280,height:900});
+        };
+        assert.equal(await loc("install-identity").isVisible(),false);
+        assert.equal(await loc("install-result").isVisible(),false);
+        await loc("install-host").fill("192.0.2.7");
+        await loc("install-username").fill("admin");
+        await loc("install-password").fill("ssh-secret");
+        await loc("install-fetch").click();
+        await page.waitForFunction(t=>document.getElementById("install-fingerprint").textContent===t,hostFingerprint);
+        assert.equal(await loc("install-start").isDisabled(),true);
+        await loc("install-matched").check();
+        await loc("install-confirm").check();
+        await shot("install-ready");
+        await loc("install-start").click();
+        await page.waitForFunction(()=>document.getElementById("state").textContent==="running");
+        assert.equal(api.installs[0].password,"ssh-secret");
+        assert.equal(await loc("install-password").inputValue(),"");
+        api.job=installJob("running","ddddddddr",{warnings:["WARNING: fixture warning"],access:{...installed,password:webPassword}});
+        await page.waitForFunction(t=>document.getElementById("install-secret-value").textContent===t,webPassword);
+        api.job=installJob("done","ddddddddd",{access:installed});
+        await page.waitForFunction(()=>document.getElementById("install-state").textContent.includes("finished"));
+        assert.equal(await loc("install-secret-value").isVisible(),true);
+        assert.equal(await loc("install-lookup").isVisible(),false);
+        assert.equal(await loc("install-tunnel").isVisible(),false);
+        assert.equal(await loc("install-address").getAttribute("href"),installed.address);
+        assert.equal((await loc("output").textContent()).includes(webPassword),false);
+        await shot("install-done");
+        await page.reload();
+        await page.waitForFunction(()=>document.getElementById("install-state").textContent.includes("finished"));
+        assert.equal(await loc("install-secret").isVisible(),false);
+        assert.equal(await loc("install-lookup").isVisible(),true);
+        api.job=installJob("failed","dddddfppp",{error:"Stopped at lab-setup. Completed: enroll, check, deploy, status. Not run: lab-preflight, test, status. Exit code 3.",
+            access:{general:false,address:"https://192.0.2.7",first:true}});
+        await page.waitForFunction(()=>document.getElementById("install-state").textContent.includes("failed"));
+        assert.equal(await loc("install-tunnel").isVisible(),true);
+        assert.equal(await loc("install-web").isVisible(),false);
+        await shot("install-failed");
+
         mode="server";requests=[];
         await page.goto(url);
         await page.waitForFunction(()=>document.getElementById("services").textContent.includes("rsk-radius"));

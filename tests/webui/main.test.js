@@ -10,5 +10,5 @@ const other = boot("other");
 assert.equal(other.run("picked.length"), 0);
 assert.match(other.id("notice").textContent, /Unsupported UI mode/);
 // The page is assembled in this order.
-assert.deepEqual(bundled(), ["common", "policy", "controller", "server", "main"]);
+assert.deepEqual(bundled(), ["common", "policy", "install", "controller", "server", "main"]);
 console.log("PASS: webui main");

@@ -14,6 +14,26 @@ function jobPayload(op, confirmed, target, password) {
 function rejection(status, job) {
     return {profileInvalid:status === 409 && job.code === "target_changed", notice:job.error || "Operation rejected"};
 }
+const INSTALL_HINTS = {
+    connected:"Connecting to the local controller…",
+    busy:"An operation is running. Wait for it to finish.",
+    fields:"Enter the server address and user name.",
+    port:"The SSH port is a number from 1 to 65535.",
+    password:"Enter the password.",
+    fingerprint:"Get the fingerprint and check it.",
+    matched:"Tick the box that the fingerprint matches.",
+    confirmed:"Tick the box that you authorize the installation.",
+};
+/** Which buttons of the installation section are off, and the first thing still missing. */
+function installState({form, fingerprint, matched, confirmed, connected, busy}) {
+    const port = Number.isInteger(form.port) && form.port >= 1 && form.port <= 65535;
+    const named = Boolean(form.host && form.username);
+    const missing = !connected ? "connected" : busy ? "busy" : !named ? "fields" : !port ? "port"
+        : !form.password ? "password" : !fingerprint ? "fingerprint" : !matched ? "matched"
+        : !confirmed ? "confirmed" : "";
+    return {fetchDisabled:!(connected && named && port), startDisabled:Boolean(missing),
+        hint:missing ? INSTALL_HINTS[missing] : ""};
+}
 /** Whether one maintenance button is off, and why. `tools`: the lab tools are installed. */
 function maintenanceState({action, job, confirmed, connected, tools}) {
     const off = hint => ({startDisabled:true, hint});

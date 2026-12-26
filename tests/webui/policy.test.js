@@ -47,4 +47,28 @@ for (const [change, hint] of [
 // Only the test needs the lab tools, and a finished job does not block the next one.
 assert.equal(state({tools:false}).startDisabled, false);
 for (const done of ["done", "failed"]) assert.equal(state({job:{state:done}}).startDisabled, false);
+const form = {host:"h", port:22, username:"u", password:"p", mode:"auto"};
+const install = {form, fingerprint:"SHA256:x", matched:true, confirmed:true, connected:true, busy:false};
+const installing = change => call("installState", {...install, ...change});
+assert.deepEqual(installing({}), {fetchDisabled:false, startDisabled:false, hint:""});
+for (const [change, hint] of [
+    [{connected:false}, /Connecting/],
+    [{busy:true}, /running/],
+    [{form:{...form, host:""}}, /address/],
+    [{form:{...form, username:""}}, /user name/],
+    [{form:{...form, port:0}}, /port/],
+    [{form:{...form, port:65536}}, /port/],
+    [{form:{...form, port:22.5}}, /port/],
+    [{form:{...form, password:""}}, /password/],
+    [{fingerprint:""}, /Get the fingerprint/],
+    [{matched:false}, /matches/],
+    [{confirmed:false}, /authorize/],
+]) {
+    assert.equal(installing(change).startDisabled, true, JSON.stringify(change));
+    assert.match(installing(change).hint, hint, JSON.stringify(change));
+}
+// Reading a fingerprint needs no password, and the server allows it while a job runs.
+assert.equal(installing({busy:true, form:{...form, password:""}}).fetchDisabled, false);
+for (const change of [{connected:false}, {form:{...form, host:""}}, {form:{...form, username:""}}, {form:{...form, port:0}}])
+    assert.equal(installing(change).fetchDisabled, true, JSON.stringify(change));
 console.log("PASS: webui policy");

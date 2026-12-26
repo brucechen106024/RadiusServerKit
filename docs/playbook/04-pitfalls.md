@@ -156,6 +156,10 @@ sudo python3 -c 'import fcntl,time; f=open("/var/lib/dpkg/lock-frontend","w"); f
 
 首次安裝一般模式時，`deploy` 在終端機（互動模式）裝完後，會再開一個新的 `ssh -t` 連線讀初始密碼檔（`crates/rsk-deploy/src/welcome.rs`）。這是另一個終端機工作階段，sudo 預設不沿用前一個的授權，所以再問一次，不是密碼打錯。互動模式下控制端沒有密碼可重用。`provision` 開頭收一次密碼、之後都經 stdin 交給 sudo，不會問第二次。
 
+## 只回一次的秘密，被網頁當成過期回應丟掉
+
+伺服器只在一個 `GET /api/job` 回應裡給初始密碼。網頁輪詢時，使用者若在回應到達前送出另一個要求，原本「過期回應一律丟棄」的判斷會連密碼一起丟掉，之後再也拿不到。先取出只給一次的欄位，再判斷回應是否過期（`webui/js/controller.js`）。也只能有一個輪詢者。
+
 ## 同源檢查下，網頁自己的 `POST` 也被擋
 
 回應帶 `Referrer-Policy: no-referrer` 時，`fetch` 設 `mode:"same-origin"` 會讓瀏覽器送出 `Origin: null`，伺服器比對 `Origin` 與 `Host` 就拒絕（403）。用 `fetch` 預設的 mode（`webui/js/server.js`）。

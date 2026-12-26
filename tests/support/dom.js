@@ -6,7 +6,7 @@ class Node {
     constructor(tag) {this.tag=tag;this.children=[];this.value="";this.checked=false;this.disabled=false;this.hidden=false;this._text="";this.writes=0;this.scrollTop=0;this.scrollHeight=0;}
     set textContent(v){this.writes++;this._text=String(v);this.children=[];}
     get textContent(){return this._text+this.children.map(n=>n.textContent).join("");}
-    append(...nodes){this.children.push(...nodes);if(this.tag==="select"&&!this.value)this.value=nodes[0].value;}
+    append(...nodes){this.children.push(...nodes);if(this.tag==="select"&&!this.value&&nodes[0])this.value=nodes[0].value;}
     replaceChildren(...nodes){this.children=[];this._text="";this.append(...nodes);}
 }
 

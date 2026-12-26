@@ -39,6 +39,36 @@ function jobApi() {
         }};
     return api;
 }
+const installSteps = ["verify", "enroll", "check", "deploy", "status", "lab-setup", "lab-preflight", "test", "status"];
+/** An install job as GET /api/job reports it; `marks` is one letter per step: p, r, d or f. */
+function installJob(state, marks = "ppppppppp", extra = {}) {
+    const status = {p:"pending", r:"running", d:"done", f:"failed"};
+    return {state, operation:"install", warnings:[],
+        steps:installSteps.map((name, i) => ({name, status:status[marks[i]]})), ...extra};
+}
+const hostFingerprint = "SHA256:" + "C".repeat(43);
+const webPassword = "first-web-password";
+const installed = {general:true, address:"https://192.0.2.7", first:true};
+
+/** jobApi with the installation routes: `fingerprints` and `installs` record what was sent. */
+function installApi() {
+    const api = jobApi(), jobs = api.handle;
+    Object.assign(api, {fingerprints:[], installs:[], refusal:null,
+        handle(method, body, url = "/api/job") {
+            if (url === "/api/fingerprint") {
+                api.fingerprints.push(JSON.parse(body));
+                return api.refusal || [200, {fingerprint:hostFingerprint}];
+            }
+            if (url === "/api/install") {
+                api.installs.push(JSON.parse(body));
+                if (api.refusal) return api.refusal;
+                api.job = installJob("running");
+                return [202, {state:"running"}];
+            }
+            return jobs(method, body);
+        }});
+    return api;
+}
 // The server page in general mode, in the order rsk-core::ui lists the operations.
 const generalConfig = {mode:"server", version:"fixture",
     operations:["lab-setup", "test", "rollback", "repair"].map(action => ({action}))};
@@ -75,4 +105,4 @@ const renderPage = config => source("index.html")
     .replace("__RSK_SCRIPT__", scripts())
     .replace("__RSK_CONFIG__", JSON.stringify(config).replaceAll("<", "\\u003c"));
 
-module.exports = {source, scripts, bundled, build, deploy, controllerConfig, staleTarget, jobApi, serverStatus, serverReports, generalConfig, job, maintenanceApi, renderPage};
+module.exports = {source, scripts, bundled, build, deploy, controllerConfig, staleTarget, jobApi, serverStatus, serverReports, generalConfig, job, maintenanceApi, renderPage, installJob, installApi, hostFingerprint, webPassword, installed};

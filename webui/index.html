@@ -17,9 +17,60 @@
 </main>
 <template id="controller-template">
   <section class="panel">
+    <div class="panel-heading"><h2>Install a server</h2></div>
+    <p class="muted">Installs RadiusServerKit on an Ubuntu server, or updates it. Fill in all fields first: changing one clears the fingerprint and the ticks.</p>
+    <div class="form-grid">
+      <label>Server address<input type="text" id="install-host" maxlength="253" autocomplete="off" spellcheck="false" placeholder="for example 192.168.1.20"></label>
+      <label>SSH port<input type="number" id="install-port" min="1" max="65535"></label>
+      <label>User name<input type="text" id="install-username" maxlength="64" autocomplete="off" spellcheck="false"></label>
+      <label>Password<input type="password" id="install-password" autocomplete="new-password" maxlength="1024"></label>
+      <label>Mode<select id="install-mode">
+        <option value="auto">Automatic (recommended)</option>
+        <option value="general">General</option>
+        <option value="developer">Developer</option>
+      </select></label>
+    </div>
+    <p class="muted">Use an account on the server that may use <code>sudo</code>. Its password signs in over SSH and runs <code>sudo</code>. It is kept only while the installation runs and is never stored. It is sent over loopback HTTP; browser extensions or local malware may read it, so decline browser password saving.</p>
+    <p class="muted">Automatic: a new server gets general mode, an installed one keeps its mode. General: the server's web page is reachable on your private network. Developer: the web page is reachable only through an SSH tunnel.</p>
+    <div class="actions"><button id="install-fetch" class="secondary" type="button" disabled>Get fingerprint</button></div>
+    <div id="install-identity" hidden>
+      <p>Fingerprint offered by the server:</p>
+      <p class="fingerprint" id="install-fingerprint"></p>
+      <p class="muted">Check that this is really your server. On the server's own screen or console (not over the network) run <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> and compare the SHA256 value. Do not continue if it differs.</p>
+      <label class="check"><input type="checkbox" id="install-matched"> The fingerprint matches the one on the server.</label>
+      <label class="check"><input type="checkbox" id="install-confirm"> I authorize installing on this server.</label>
+    </div>
+    <p id="install-message" class="problem" role="alert" hidden></p>
+    <p class="muted" id="install-hint"></p>
+    <div class="actions"><button id="install-start" type="button" disabled>Install</button></div>
+    <div id="install-progress" class="section" hidden>
+      <h3 id="install-state" role="status"></h3>
+      <ol id="install-steps" class="steps"></ol>
+      <ul id="install-warnings" class="unknown"></ul>
+      <p id="install-error" class="problem" role="alert" hidden></p>
+      <p id="install-failed-help" class="muted" hidden></p>
+    </div>
+    <div id="install-result" class="section result" hidden>
+      <h3>The server is installed</h3>
+      <div id="install-web">
+        <p>Web page: <a id="install-address" target="_blank" rel="noopener noreferrer"></a></p>
+        <p class="muted">Open it from a computer on the same private network. The first time, the browser warns about the certificate because the server made its own.</p>
+        <p>Sign in as <code>admin</code></p>
+        <div id="install-secret">
+          <p>Initial password:</p>
+          <p><code id="install-secret-value" class="secret"></code></p>
+          <p class="muted">It is shown only this once. Write it down now: reloading this page removes it.</p>
+        </div>
+        <p id="install-existing">This server was installed before: sign in with the password you already use. If it was never changed, run on the server: <code>sudo cat /etc/radiusserverkit/admin-initial-password</code></p>
+      </div>
+      <p id="install-tunnel">Developer mode: the web page is not open to the network. On this computer, run <code>radius.bat tunnel</code> and follow what it prints.</p>
+      <p id="install-lookup">To see the initial password, if it has not been changed, run on the server: <code>sudo cat /etc/radiusserverkit/admin-initial-password</code></p>
+    </div>
+  </section>
+  <section class="panel">
     <div class="panel-heading"><h2>SSH target</h2><span class="tag" id="target-role"></span></div>
     <div id="target" class="target"></div><p class="fingerprint" id="fingerprint"></p>
-    <p class="muted">Enroll or change a target in CMD with <code>radius.bat connect</code>. For the build host, add <code>--build-host</code>. Refresh after enrollment.</p>
+    <p class="muted">Installing a server above enrolls it. You can also enroll or change a target in CMD with <code>radius.bat connect</code>. For the build host, add <code>--build-host</code>. Refresh after enrollment.</p>
   </section>
   <section class="panel">
     <div class="panel-heading"><h2>Operation</h2></div>
