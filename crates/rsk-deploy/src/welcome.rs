@@ -3,15 +3,23 @@ use anyhow::{bail, Result};
 use rsk_core::{Mode, SudoAuth};
 use rsk_ssh::Remote;
 
-const MANAGED: &str = "/etc/radiusserverkit/managed";
+const CURRENT: &str = "/opt/radiusserverkit/current";
+const UNVERIFIED: &str = "/opt/radiusserverkit/current/.unverified";
+const PREVIOUS: &str = "/opt/radiusserverkit/previous";
 const MODE: &str = "/etc/radiusserverkit/mode";
 const PASSWORD: &str = "/etc/radiusserverkit/admin-initial-password";
 
-/// Whether nothing is installed on the server yet. Ask before deploying.
+/// Whether no release has passed its checks on the server yet, so a failed first deployment that
+/// is run again still counts. Ask before deploying.
 pub fn is_first_install(remote: &dyn Remote) -> Result<bool> {
-    match remote.exec(&["test", "-e", MANAGED], false)?.exit_code {
-        0 => Ok(false),
-        1 => Ok(true),
+    // `previous` only ever names a release that passed, and `current` is marked until it does.
+    Ok(!exists(remote, PREVIOUS)? && (exists(remote, UNVERIFIED)? || !exists(remote, CURRENT)?))
+}
+
+fn exists(remote: &dyn Remote, path: &str) -> Result<bool> {
+    match remote.exec(&["test", "-e", path], false)?.exit_code {
+        0 => Ok(true),
+        1 => Ok(false),
         code => bail!("Could not look at the server: exit {code}"),
     }
 }
@@ -119,12 +127,24 @@ mod tests {
     }
 
     #[test]
-    fn an_installation_is_first_until_the_server_is_marked_as_managed() {
-        for (code, first) in [(0, false), (1, true)] {
+    fn an_installation_is_first_until_a_release_has_passed_its_checks() {
+        const PREVIOUS: &str = "test -e /opt/radiusserverkit/previous";
+        const MARK: &str = "test -e /opt/radiusserverkit/current/.unverified";
+        const CURRENT: &str = "test -e /opt/radiusserverkit/current";
+        // What exists: `previous`, the mark on `current`, `current`.
+        for (server, previous, mark, current, first) in [
+            ("fresh machine", false, false, false, true),
+            ("failed first attempt", false, true, true, true),
+            ("verified install", false, false, true, false),
+            ("interrupted upgrade", true, true, true, false),
+        ] {
             let remote = FakeRemote::new();
-            remote.reply("test", code, "");
-            assert_eq!(is_first_install(&remote).unwrap(), first);
-            assert_eq!(remote.calls(), ["test -e /etc/radiusserverkit/managed"]);
+            // The mark goes first: the fake matches by prefix.
+            for (command, exists) in [(PREVIOUS, previous), (MARK, mark), (CURRENT, current)] {
+                remote.reply(command, i32::from(!exists), "");
+            }
+            assert_eq!(is_first_install(&remote).unwrap(), first, "{server}");
+            assert!(!used_sudo(&remote), "{:?}", remote.calls());
         }
         // A lost connection says nothing about the server.
         let lost = FakeRemote::new();

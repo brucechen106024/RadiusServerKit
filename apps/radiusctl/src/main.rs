@@ -87,7 +87,7 @@ struct Backend {
     /// What provision has to say besides the step names: warnings and where it stopped.
     say: fn(&str),
     execute: Execute,
-    /// Whether nothing is installed on the server yet; asked before a deployment.
+    /// Whether no release has passed its checks on the server yet; asked before a deployment.
     first_install: fn(Target) -> Result<bool>,
     /// What to tell the user about the web page after a deployment.
     welcome: fn(Target, &SudoAuth, bool, bool) -> Result<Vec<String>>,
