@@ -27,7 +27,7 @@ if ! start_services; then
     echo "FAIL: service startup failed; check journalctl";exit 1
 fi
 for unit in rsk-radius rsk-web rsk-nginx mariadb; do systemctl is-active "$unit"; done
-[[ ! -e "$SYSTEMD/rsk-admin.service" ]] || systemctl is-active rsk-admin
+[[ ! -e "$SYSTEMD/rsk-admin.service" ]] || wait_admin || exit 1
 wait_radius || exit 1
 if radius_exposed; then
     units=(rsk-web rsk-nginx) # The listener config is shared by all releases: keep RADIUS off.

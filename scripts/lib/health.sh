@@ -59,6 +59,15 @@ wait_web_password(){
  done
  return 1
 }
+# The socket rsk-admin serves; its directory goes whenever the service stops.
+admin_listening(){ [[ -S /run/radiusserverkit/admin.sock ]]; }
+# Type=simple is "active" as soon as it is started, also when the program then exits at once.
+wait_admin(){
+ for _ in $(seq 10); do admin_listening && break; sleep 1; done
+ admin_listening && systemctl is-active rsk-admin >/dev/null && return 0
+ echo "FAIL: the management service did not come up; check journalctl -u rsk-admin" >&2
+ return 1
+}
 # Restarts the units given. A proxy open to the LAN is closed first and opened last, and only
 # once the web service behind it asks for the password.
 restart_units(){

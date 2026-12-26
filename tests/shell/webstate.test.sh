@@ -79,6 +79,16 @@ forget; systemctl(){ echo "systemctl $*" >> "$CALLS"; [[ $1 != stop ]]; }
 expect_status 1 restart_units "${UNITS[@]}"; ! called restart || fail "restarted behind an open proxy"
 record systemctl
 
+# The management service is up once its socket is there and it still runs: Type=simple is "active"
+# as soon as it has been started.
+sleep(){ :; }
+tries=0; admin_listening(){ tries=$((tries+1)); echo "look $tries" >> "$CALLS"; ((tries > 2)); }
+forget; expect_status 0 wait_admin; called "look 3" || fail "did not wait for the socket"
+admin_listening(){ return 1; }; expect_status 1 wait_admin; says "management service did not come up"
+admin_listening(){ :; }
+systemctl(){ [[ $1 != is-active ]]; }; expect_status 1 wait_admin; says "management service did not come up"
+record systemctl; unset -f sleep
+
 fake_release "$TMP/new"; : > "$TMP/new/scripts/lib/mode.sh"; fake_release "$TMP/old"
 expect_status 0 web_capable "$TMP/new"
 expect_status 1 web_capable "$TMP/old"
@@ -137,6 +147,7 @@ ss(){
     if [[ $FAIL_AT == exposed ]]; then address=0.0.0.0; : > "$TMP/failed"; fi
     echo "UNCONN 0 0 $address:1812"
 }
+admin_listening(){ if [[ $FAIL_AT == admin ]]; then : > "$TMP/failed"; return 1; fi; }
 server(){ cat "$TMP/server" 2>/dev/null; }
 web_reply(){ if [[ $(server) == general && $FAIL_AT != silent ]]; then echo 'HTTP/1.0 401 Unauthorized'; else echo 'HTTP/1.0 200 OK'; fi; }
 start_web(){
@@ -151,7 +162,11 @@ systemctl(){
     [[ ${1:-} != --now ]] || { now=1; shift; }
     [[ ${1:-} != --quiet ]] || shift
     case $verb in
-    is-active) if [[ $1 == rsk-nginx ]]; then [[ -e "$TMP/proxy" ]]; fi; return ;;
+    is-active)
+        if [[ $1 == rsk-nginx ]]; then [[ -e "$TMP/proxy" ]]
+        elif [[ $1 == rsk-admin && $FAIL_AT == admindied ]]; then : > "$TMP/failed"; return 3
+        fi
+        return ;;
     show) return 0 ;;
     stop) for name; do [[ $name != rsk-nginx ]] || rm -f "$TMP/proxy"; done ;;
     disable) [[ $now == 0 ]] || for name; do [[ $name != rsk-nginx ]] || rm -f "$TMP/proxy"; done ;;
@@ -186,16 +201,22 @@ expect_status 0 run_install general; safe; proxy_is lan; says "private networks"
 [[ "$(cat "$CONF/mode")" == general && -e "$(unit rsk-admin)" ]] || fail "not in general mode"
 # Closed before anything changes; opened only after the web service asks for the password.
 in_order "systemctl stop rsk-nginx" "systemctl restart rsk-radius rsk-web" "systemctl restart rsk-nginx"
+in_order "systemctl stop rsk-nginx" "systemctl enable --now mariadb.service"
+# Enabled although not started with the rest, or the page is gone after a reboot.
+called "systemctl enable rsk-nginx" || fail "proxy not enabled"
 called "systemctl restart rsk-admin" || fail "management service not started"
 [[ -z "$(find "$CONF" -name 'web-state*')" ]] || fail "saved settings left"
 forget; expect_status 0 run_install developer; safe; proxy_is local; says "SSH tunnel"
+# Closed before the first setting changes, not only when the services restart.
+in_order "systemctl stop rsk-nginx" "systemctl enable --now mariadb.service"
 developer_as_before; [[ ! -e "$(unit rsk-admin)" ]] || fail "management service left"
 
 # A failure at any step goes back to the mode, settings and release that were there.
 for from in developer general; do
     to=general; [[ $from == developer ]] || to=developer
     machine "$from"; was="$(settings)"
-    for step in config proxy start exposed signal; do
+    steps=(config proxy start exposed signal); [[ $to != general ]] || steps+=(admin admindied)
+    for step in "${steps[@]}"; do
         rm -f "$TMP/failed"; forget
         FAIL_AT=$step
         want=1; [[ $step != signal ]] || want=143
@@ -215,7 +236,7 @@ expect_status 1 run_install general; safe; proxy_is local
 [[ "$(settings)" == "$was" ]] || fail "not restored"
 
 # A first installation that fails leaves nothing serving the page.
-for step in config proxy start exposed signal silent; do
+for step in config proxy start exposed signal silent admin admindied; do
     rm -rf "$CONF" "$BASE" "$SYSTEMD" "$TMP/server" "$TMP/proxy" "$TMP/failed"
     mkdir -p "$CONF" "$BASE/releases" "$SYSTEMD"; forget
     FAIL_AT=$step

@@ -207,3 +207,8 @@ VM 還原到初始快照（沒有產品目錄與套件，只開 SSH，剛開機�
 
 - 使用者在 Windows 主控台執行 `provision.bat --confirm`，輸入一次 sudo 密碼，八個步驟完成，`Installed and tested.`。
 - `node tests/run.js --browser` 在 Windows 通過（Playwright 裝在版本庫外，使用系統的 Google Chrome）。
+
+## 一般模式切換的已知限制（尚未實機驗收）
+
+- 切換到一般模式途中被 `SIGKILL` 或斷電，不會自動還原；需指定要的模式重新部署。
+- 在一般模式的伺服器上安裝比模式功能更舊的版本後，需執行 `sudo chown root:www-data /etc/radiusserverkit/web.htpasswd`，而且 `rsk-admin` 仍保持啟用。
