@@ -145,6 +145,9 @@ const server = http.createServer(async (req,res) => {
         assert.equal(await loc("maintenance-output").locator("img").count(),0);
         await run("修復服務","repair");
         await finish("repair","repaired");
+        // Long output is shown from its end.
+        await finish("repair","line\n".repeat(200)+"last");
+        assert.equal(await loc("maintenance-output").evaluate(o=>o.scrollTop>0 && o.scrollTop+o.clientHeight>=o.scrollHeight-1),true);
         assert.equal(await loc("notice").isHidden(),true);
         await page.setViewportSize({width:375,height:812});
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
